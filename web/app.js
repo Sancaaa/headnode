@@ -451,7 +451,8 @@ function hostRow(host) {
     h('td', { class: 'col-usage num' }, usageSummary(host)),
     h('td', {}, statusText(host)),
     h('td', { class: 'col-act' },
-      h('div', { class: 'host-actions' }, filesButton(host), shellButton(host), vncButton(host), dockerButton(host))));
+      h('div', { class: 'host-actions' }, filesButton(host), shellButton(host), vncButton(host), dockerButton(host),
+        proxmoxButton(host, 'btn btn-small', true))));
 
   // The whole row is clickable. The name is a real link too, so the page
   // still works from the keyboard.
@@ -539,6 +540,40 @@ function vncButton(host) {
 function dockerButton(host) {
   if (!hasDocker(host)) return null;
   const link = h('a', { class: 'btn btn-small', href: dockerHref(host.id) }, icon(ICON_DOCKER), 'Docker');
+  link.addEventListener('click', (event) => event.stopPropagation()); // not also the row's own link
+  return link;
+}
+
+// The Proxmox button: a plain link to the Proxmox VE web interface of the host. Nothing
+// goes through headnode and nothing is stored: the browser just opens
+// https://<host address>:8006 in a new tab. Proxmox needs no agent for this, so the
+// button does not wait for the host to be online.
+const PROXMOX_PORT = 8006;
+
+// A Proxmox VE host runs Proxmox's own kernel, whose version ends in "-pve" (for example
+// 6.8.12-4-pve). Its /etc/os-release only says "Debian", so the kernel is the reliable
+// sign; the platform name is checked too in case that ever changes.
+function isProxmox(host) {
+  const info = host.info || {};
+  return /pve/i.test(info.kernel || '') || /proxmox/i.test(info.platform || '');
+}
+
+// Where the Proxmox web interface is, or '' when it cannot be known. The agent lists the
+// host's own IPv4 addresses (virtual networks left out), and the first is the one used.
+function proxmoxUrl(host) {
+  const ips = (host.info && host.info.lan_ips) || [];
+  return isProxmox(host) && ips.length > 0 ? 'https://' + ips[0] + ':' + PROXMOX_PORT : '';
+}
+
+// `withIcon` is for the host's row, where every button has one; the host page's buttons
+// are plain text. noopener: the Proxmox page gets no handle back to this one.
+function proxmoxButton(host, className, withIcon) {
+  const url = proxmoxUrl(host);
+  if (!url) return null;
+  const link = h('a', {
+    class: className, href: url, target: '_blank', rel: 'noopener noreferrer',
+    title: 'Open the Proxmox web interface (' + url + ')',
+  }, withIcon ? icon(ICON_HOSTS) : null, 'Proxmox');
   link.addEventListener('click', (event) => event.stopPropagation()); // not also the row's own link
   return link;
 }
@@ -659,10 +694,14 @@ function renderHost(host) {
   document.title = host.name + ' · headnode';
   const info = host.info || {};
 
-  const actions = isAdmin() ? [
-    button('Edit', 'btn', () => editHostDialog(host)),
-    button('Delete', 'btn danger-text', () => deleteHostDialog(host)),
-  ] : [];
+  // Proxmox is for everyone who can see the host; Edit and Delete are for admins.
+  const actions = [
+    proxmoxButton(host, 'btn', false),
+    ...(isAdmin() ? [
+      button('Edit', 'btn', () => editHostDialog(host)),
+      button('Delete', 'btn danger-text', () => deleteHostDialog(host)),
+    ] : []),
+  ];
 
   const page = [
     h('a', { class: 'back', href: '#/' }, '← Hosts'),
