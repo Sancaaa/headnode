@@ -1,4 +1,4 @@
-# Decision Log
+﻿# Decision Log
 
 Each entry answers three questions: **what** was chosen, **why**, and **what was rejected**. Entries are never deleted. When a decision changes, add a new entry that replaces the old one (write "supersedes D-xx").
 
@@ -428,7 +428,7 @@ Format: `D-xx — title` · status · date
 - **Consequence:** existing users upgrading from an earlier version must set up an authenticator app on their next login (existing active sessions keep working until expiry or reset). `hnctl login` now prompts for `OTP code:` (and prints the setup secret/URI on stderr if first-time setup is needed). Logging in twice as the same user within the same 30-second step requires waiting for the next code. If the only admin loses their phone, `headnode user totp-reset -username <name>` on the server clears their secret and sessions so they can re-enroll.
 
 ### D-72 — A Proxmox button that only links to the host's Proxmox web interface, found by the "-pve" kernel · accepted · 2026-11-29 · front end only
-- **What:** a **Proxmox** button on a host's row on the Hosts page and in the header of the host page. It is a plain link (new tab, `noopener`) to `https://<first LAN address>:8006`. It shows only for a host whose kernel contains `pve` (or whose platform says Proxmox) and that has a LAN address. It needs no agent, no protocol change and no new endpoint.
+- **What:** a **Proxmox** button on a host's row on the Hosts page and as the last tab of the host page (after Docker). It is a plain link (new tab, `noopener`) to `https://<first LAN address>:8006`. It shows only for a host whose kernel contains `pve` (or whose platform says Proxmox) and that has a LAN address. It needs no agent, no protocol change and no new endpoint.
 - **Why:** Proxmox's web interface is already served by the host itself; headnode only needs to get the admin there. `/etc/os-release` on Proxmox says "Debian", but its kernel is `x.y.z-pve`, which the agent already reports.
 - **Rejected:** proxying Proxmox through headnode (a second login to guard, WebSocket consoles to relay, and more attack surface for no gain); a per-host URL setting (a new column and a dialog for something that can be read).
 - **Consequence:** the page opens only from a machine that can reach the host's LAN address, and the browser will warn about Proxmox's self-signed certificate. When the first address is not the one Proxmox listens on, the link is wrong; a per-host address setting would be the next step.

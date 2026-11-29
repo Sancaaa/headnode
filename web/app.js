@@ -694,14 +694,10 @@ function renderHost(host) {
   document.title = host.name + ' · headnode';
   const info = host.info || {};
 
-  // Proxmox is for everyone who can see the host; Edit and Delete are for admins.
-  const actions = [
-    proxmoxButton(host, 'btn', false),
-    ...(isAdmin() ? [
-      button('Edit', 'btn', () => editHostDialog(host)),
-      button('Delete', 'btn danger-text', () => deleteHostDialog(host)),
-    ] : []),
-  ];
+  const actions = isAdmin() ? [
+    button('Edit', 'btn', () => editHostDialog(host)),
+    button('Delete', 'btn danger-text', () => deleteHostDialog(host)),
+  ] : [];
 
   const page = [
     h('a', { class: 'back', href: '#/' }, '← Hosts'),
@@ -837,7 +833,9 @@ function hostTabs(host, active) {
     // Only where the agent found a Docker Engine (D-70); the tab of the page you are on stays.
     hasDocker(host) || active === 'docker'
       ? h('a', { href: dockerHref(host.id), class: active === 'docker' ? 'active' : null }, 'Docker')
-      : null);
+      : null,
+    // Last, and not a page of ours: it leaves for the host's own Proxmox web interface.
+    proxmoxButton(host, null, false));
 }
 
 // What the Terminal and Files pages say when someone opens them for a Windows
