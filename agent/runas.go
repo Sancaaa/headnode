@@ -142,10 +142,18 @@ func setRunAsState(accounts, docker []string, sudo, exe string) {
 	runAsState.accounts, runAsState.docker, runAsState.sudo, runAsState.exe = accounts, docker, sudo, exe
 }
 
-// checkRunAsAccount is the agent's own look at an account, on top of what install.sh
-// did: root (uid 0, whatever it is called), the agent's own account and the groups that
-// are root by another road are refused. docker is not refused, it is reported.
+// checkRunAsAccount is the agent's own look at an account, when it starts: see
+// checkRunAsAccountFor, with the agent's own uid being that of this process.
 func checkRunAsAccount(name string) (inDocker bool, err error) {
+	return checkRunAsAccountFor(name, ownUID())
+}
+
+// checkRunAsAccountFor is the look at an account that both the agent (when it starts) and
+// `headnode add` (before it writes anything) take: root (uid 0, whatever it is called), the
+// agent's own account (agentUID) and the groups that are root by another road are refused.
+// docker is not refused, it is reported. agentUID is a parameter because `headnode add`
+// runs as root, and the agent's account is the one named in its service unit.
+func checkRunAsAccountFor(name string, agentUID int) (inDocker bool, err error) {
 	account, err := lookupUser(name)
 	if err != nil {
 		return false, errors.New("the account does not exist")
@@ -157,7 +165,7 @@ func checkRunAsAccount(name string) (inDocker bool, err error) {
 	if uid == 0 {
 		return false, errors.New("uid 0 is root")
 	}
-	if uid == ownUID() {
+	if uid == agentUID {
 		return false, errors.New("that is the agent's own account")
 	}
 	groups, err := userGroupNames(account)

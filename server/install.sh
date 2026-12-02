@@ -19,24 +19,18 @@ BIN=/usr/local/bin/headnode-agent
 CONFIG_DIR=/etc/headnode
 CONFIG="$CONFIG_DIR/agent.json"
 UNIT=/etc/systemd/system/headnode-agent.service
-SUDOERS=/etc/sudoers.d/headnode-agent
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-    say "usage: curl -fsSL $SERVER/install.sh | sudo sh -s -- [--token TOKEN] [--user NAME] [--run-as A,B] [--no-vnc]"
+    say "usage: curl -fsSL $SERVER/install.sh | sudo sh -s -- [--token TOKEN] [--user NAME] [--no-vnc]"
     say ""
     say "  --token TOKEN   the enroll token from the dashboard (Add host); needed the"
     say "                  first time. Without it, an enrolled host is only updated."
     say "  --user NAME     the account the agent runs as: terminals and files from the"
     say "                  dashboard are that user's. Default: the user who ran sudo"
     say "                  (or, on an update, the one chosen before). root is allowed."
-    say "  --run-as A,B    app accounts an administrator may open a terminal (and the file"
-    say "                  manager) as, from the dashboard. They must exist, and may not be"
-    say "                  root, the agent's own account or in the sudo, wheel or admin"
-    say "                  group. Writes $SUDOERS. Without it, an update keeps the"
-    say "                  accounts chosen before; --run-as none removes them all."
     say "  --no-vnc        do not prepare this machine's screen for the dashboard (a"
     say "                  machine with a desktop gets wayvnc or x11vnc, switched off)."
 }
@@ -120,75 +114,11 @@ setup_vnc() {
     say "The screen is ready ($program), and switched OFF. Press Start VNC in the dashboard when you need it."
 }
 
-# --- run as an app account (D-73). The agent may switch to a short list of accounts for
-# one session, through sudo and only for its own program in `helper` mode. The list is
-# decided here, by root, and nowhere else: the dashboard can only pick from it.
-
-# check_run_as AGENT_USER LIST: dies unless every name in the comma separated LIST is an
-# account the agent may act as. Names are plain account names that exist, and are never
-# root (uid 0), the agent's own account, or in a group that is root by another road.
-check_run_as() {
-    agent=$1
-    old_ifs=$IFS
-    IFS=,
-    set -f # a name is never a pattern: "*" must not turn into the files of this folder
-    set -- $2
-    IFS=$old_ifs
-    set +f
-    [ $# -gt 0 ] || die "--run-as needs at least one account name (or none)"
-    for name in "$@"; do
-        case "$name" in
-            [a-z_]*) ;;
-            *) die "\"$name\" is not a valid account name" ;;
-        esac
-        case "$name" in
-            *[!a-z0-9_-]*) die "\"$name\" is not a valid account name" ;;
-        esac
-        [ "${#name}" -le 32 ] || die "\"$name\" is too long for an account name"
-        id "$name" >/dev/null 2>&1 || die "--run-as: the account $name does not exist on this machine"
-        [ "$(id -u "$name")" != "0" ] || die "--run-as: $name is root (uid 0): root is never an account to act as"
-        [ "$name" != "$agent" ] && [ "$(id -u "$name")" != "$(id -u "$agent")" ] ||
-            die "--run-as: $name is the account the agent runs as: it needs no switching"
-        for group in $(id -nG "$name"); do
-            case "$group" in
-                sudo|wheel|admin)
-                    die "--run-as: $name is in the $group group, which is root by another road. Take it out of the group, or leave it out of --run-as" ;;
-                docker)
-                    say "WARNING: $name is in the docker group, which is root on this machine by another road." ;;
-            esac
-        done
-    done
-}
-
-# write_sudoers AGENT_USER LIST: the rule that lets the agent's account run its own
-# program, in helper mode only, as the listed accounts. Written next to its final place
-# (a name with a dot is ignored by sudo, so a half-written file is never read), checked
-# with visudo, and moved in with the right owner and mode: a broken sudoers file locks
-# everyone out of sudo, so it is never put in place unchecked.
-write_sudoers() {
-    command -v sudo >/dev/null 2>&1 || die "--run-as needs sudo, and it is not installed (apt install sudo). To go on without it, run this again with --run-as none"
-    command -v visudo >/dev/null 2>&1 || die "--run-as needs visudo (it comes with sudo) to check the sudoers rule, and it was not found"
-    [ -d /etc/sudoers.d ] || die "/etc/sudoers.d does not exist: this sudo is not set up to read rules from there"
-    sudoers_tmp="$SUDOERS.new.$$"
-    # Closed to everyone but root while it is written.
-    (umask 077 && printf '%s\n%s\n' \
-        "Defaults!$BIN !requiretty" \
-        "$1 ALL=($2) NOPASSWD: $BIN helper *" >"$sudoers_tmp")
-    if ! visudo -cf "$sudoers_tmp" >/dev/null 2>&1; then
-        rm -f "$sudoers_tmp"
-        die "the sudoers rule did not pass visudo -cf, so it was not installed"
-    fi
-    chown root:root "$sudoers_tmp"
-    chmod 0440 "$sudoers_tmp"
-    mv -f "$sudoers_tmp" "$SUDOERS"
-}
-
 main() {
     set -eu
 
     TOKEN=''
     RUN_USER=''
-    RUN_AS=''
     NO_VNC=''
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -200,11 +130,6 @@ main() {
             --user)
                 [ $# -ge 2 ] || die "--user needs a value"
                 RUN_USER="$2"
-                shift 2
-                ;;
-            --run-as)
-                [ $# -ge 2 ] || die "--run-as needs a value"
-                RUN_AS="$2"
                 shift 2
                 ;;
             --no-vnc)
@@ -254,17 +179,6 @@ main() {
         say "The agent will run as $RUN_USER: terminals and files from the dashboard are theirs."
     fi
 
-    # --- who the agent may act as (D-73). An update without --run-as keeps the list the
-    # unit already has, the same way it keeps User=. "none" is a choice, and removes it.
-    if [ -z "$RUN_AS" ] && [ -f "$UNIT" ]; then
-        RUN_AS=$(sed -n 's/^ExecStart=.* -run-as \([^ ]*\)$/\1/p' "$UNIT" | head -n 1)
-    fi
-    RUN_AS_FLAG=''
-    if [ -n "$RUN_AS" ] && [ "$RUN_AS" != "none" ]; then
-        check_run_as "$RUN_USER" "$RUN_AS"
-        RUN_AS_FLAG="$RUN_AS"
-    fi
-
     # --- the program. Into a temporary file next to its final place, then moved
     # over it: the move is atomic, so a running agent is never replaced by half a
     # file, and a failed download leaves the old program where it was.
@@ -304,22 +218,9 @@ main() {
     chmod 0700 "$CONFIG_DIR"
     chmod 0600 "$CONFIG"
 
-    # --- the sudoers rule goes in BEFORE the service starts: the agent tries each account
-    # once, when it starts, and a rule that comes later would not be noticed until then.
-    if [ -n "$RUN_AS_FLAG" ]; then
-        write_sudoers "$RUN_USER" "$RUN_AS_FLAG"
-        say "$RUN_USER can act as: $(printf '%s' "$RUN_AS_FLAG" | sed 's/,/, /g')"
-    elif [ "$RUN_AS" = "none" ] && [ -e "$SUDOERS" ]; then
-        rm -f "$SUDOERS"
-        say "Run as is off: $SUDOERS was removed."
-    fi
-
-    # --- start at boot, and start now
-    if [ -n "$RUN_AS_FLAG" ]; then
-        "$BIN" service install -config "$CONFIG" -user "$RUN_USER" -run-as "$RUN_AS_FLAG"
-    else
-        "$BIN" service install -config "$CONFIG" -user "$RUN_USER"
-    fi
+    # --- start at boot, and start now. The accounts that `sudo headnode add` put on the unit
+    # are kept by this command (D-74): the installer neither asks for them nor forgets them.
+    "$BIN" service install -config "$CONFIG" -user "$RUN_USER"
 
     # --- the screen. A failure here costs only the VNC button: the agent is already running.
     if [ -n "$NO_VNC" ]; then
@@ -329,6 +230,8 @@ main() {
     fi
     say ""
     say "Done. The host appears in the dashboard within a few seconds."
+    say "Apps on this machine run under their own accounts? To open a terminal or the file manager"
+    say "as one of them from the dashboard (administrators only), run: sudo headnode add NAME"
 }
 
 main "$@"

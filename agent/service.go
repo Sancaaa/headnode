@@ -26,8 +26,8 @@ const serviceName = "headnode-agent"
 // temporary folder and a fake systemctl instead of the real system.
 var (
 	unitDir = "/etc/systemd/system"
-	// The rule install.sh writes for run-as (M13, D-73). The agent never writes it (it is
-	// root's policy), it only removes it when the service is uninstalled.
+	// The rule `sudo headnode add` writes for run-as (M13, D-73, D-74). The running agent
+	// never writes it (it is root's policy), and the service uninstall removes it.
 	sudoersFile = "/etc/sudoers.d/headnode-agent"
 	isRoot      = func() bool { return os.Geteuid() == 0 }
 	// executable is where this program really is (links followed), so the unit
@@ -149,6 +149,21 @@ func installSystemdService(configPath, runUser string, runAs []string) error {
 	exe, err := executable()
 	if err != nil {
 		return fmt.Errorf("find this program: %w", err)
+	}
+
+	// Installing again (the update, or a new --user) must not forget the accounts that
+	// `sudo headnode add` put on the unit: with runAs nil they are kept. If the account the
+	// agent runs as, or the program's place, changed, the sudoers rule names the old one,
+	// so it is written again to match (D-74).
+	if runAs == nil {
+		if old, err := readUnit(); err == nil {
+			runAs = old.runAs
+			if len(runAs) > 0 && (old.user != runUser || old.exe != exe) {
+				if err := writeSudoersRule(exe, runUser, runAs); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
 	unit, err := unitFile(exe, config, runUser, runAs)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -16,14 +17,19 @@ import (
 const usage = `usage:
   headnode-agent enroll -server URL -token TOKEN [-config agent.json]
   headnode-agent run [-config agent.json] [-run-as NAME,NAME]
-  headnode-agent service install [-config FILE] [-user NAME] [-run-as NAME,NAME]
+  headnode-agent service install [-config FILE] [-user NAME]
                                                   start at boot: a systemd service on Linux (needs root),
                                                   a Windows service on Windows (needs Administrator).
                                                   -user: the Linux account the agent runs as (terminals and
-                                                  files are that user's); without it, root.
-                                                  -run-as: app accounts an administrator may open a terminal
-                                                  as (needs the sudo rule install.sh writes)
-  headnode-agent helper ping|shell                (Linux) used by the agent itself through sudo, to act as an
+                                                  files are that user's); without it, root. Accounts added with
+                                                  "add" are kept when this is run again
+  headnode-agent add NAME...                      (Linux, root: sudo headnode add app1) let administrators open a
+                                                  terminal, the file manager, downloads and file sends as the app
+                                                  account NAME. Restarts the agent
+  headnode-agent remove NAME...                   (Linux, root) take such an account away again
+  headnode-agent user                             (Linux) list the accounts added with "add"
+  headnode-agent helper ping|shell|files|download|put
+                                                  (Linux) used by the agent itself through sudo, to act as an
                                                   app account for one session. Not for typing by hand
   headnode-agent service uninstall                remove that service
   headnode-agent service allow -sid SID           (Windows, Administrator) let that user switch the service and
@@ -58,6 +64,15 @@ func main() {
 		iconCommand(os.Args[2:])
 	case "update":
 		updateCommand(os.Args[2:])
+	case "add":
+		accountsCommand(agent.AddRunAs, os.Args[2:])
+	case "remove":
+		accountsCommand(agent.RemoveRunAs, os.Args[2:])
+	case "user":
+		if err := agent.ListRunAs(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "user:", err)
+			os.Exit(1)
+		}
 	case "helper":
 		// Run by the agent through sudo (D-73), never by hand. Errors go to stderr, which
 		// the agent reads for its probe.
@@ -72,6 +87,15 @@ func main() {
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
+	}
+}
+
+// accountsCommand runs `add` or `remove` (M13, D-74): the account names are the arguments,
+// and what happened is written for the person at the terminal.
+func accountsCommand(change func(names []string, out io.Writer) error, names []string) {
+	if err := change(names, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "headnode:", err)
+		os.Exit(1)
 	}
 }
 
@@ -103,7 +127,6 @@ func serviceCommand(args []string) {
 	fs := flag.NewFlagSet("service "+args[0], flag.ExitOnError)
 	config := fs.String("config", agent.DefaultConfigPath(), "credentials file written by enroll")
 	runUser := fs.String("user", "", "(install, Linux) the account the agent runs as: terminals and files are that user's. Default: root")
-	runAsList := fs.String("run-as", "", "(install, Linux) app accounts the agent may act as, separated by commas")
 	sid := fs.String("sid", "", "(allow, Windows) the security identifier of the user who may switch the service")
 	fs.Parse(args[1:])
 
@@ -118,11 +141,8 @@ func serviceCommand(args []string) {
 		}
 		fmt.Println("that user may now turn headnode (and TightVNC) on and off without administrator rights.")
 	case "install":
-		runAs, err := agent.ParseRunAs(*runAsList)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := agent.InstallService(*config, *runUser, runAs); err != nil {
+		// nil accounts: keep the ones `headnode add` put on the unit (D-74).
+		if err := agent.InstallService(*config, *runUser, nil); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Println("headnode-agent is installed as a service and running.", agent.LogHint())
