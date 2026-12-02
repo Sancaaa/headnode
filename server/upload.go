@@ -150,7 +150,8 @@ func (s *Server) handlePullFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Path string `json:"path"`
+		Path  string `json:"path"`
+		RunAs string `json:"run_as"` // read the file as another account (M13, D-73)
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -174,7 +175,10 @@ func (s *Server) handlePullFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream, status, message := s.openHostFile(r.Context(), u.ID, hostID, req.Path, currentTokenHash(r))
+	if req.RunAs != "" && !s.requireRunAsOnHost(w, u, hostID, req.RunAs) {
+		return
+	}
+	stream, status, message := s.openHostFile(r.Context(), u.ID, hostID, req.Path, req.RunAs, currentTokenHash(r))
 	if stream == nil {
 		if status != 0 {
 			writeError(w, status, message)
@@ -258,7 +262,7 @@ func (s *Server) handlePullFile(w http.ResponseWriter, r *http.Request) {
 	if isFolder {
 		from += " (a folder, zipped)"
 	}
-	s.audit(u.ID, hostID, "file_upload", fmt.Sprintf("file=%s size=%d sha256=%.12s from=%s", auditText(name), size, sum, from))
+	s.audit(u.ID, hostID, "file_upload", fmt.Sprintf("file=%s size=%d sha256=%.12s from=%s%s", auditText(name), size, sum, from, runAsDetail(req.RunAs)))
 	slog.Info("file pulled from a host", "file", name, "size", size, "folder", isFolder, "agent_id", hostID, "user", u.Username)
 	// "archive" tells the page this is a zipped folder: send it with `extract`.
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": name, "size": size, "sha256": sum, "archive": isFolder})

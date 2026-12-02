@@ -87,6 +87,10 @@ type Fetch struct {
 	SHA256     string `json:"sha256"`
 	Size       int64  `json:"size"`
 	Extract    bool   `json:"extract,omitempty"`
+	// RunAs saves the file as another account (M13, D-73), so what is written belongs to
+	// it: "" is the agent's own. Like the other run_as fields, an agent older than 0.13.0
+	// ignores it, which is why the server only sends it to a host that listed the account.
+	RunAs string `json:"run_as,omitempty"`
 }
 
 // FetchResult is the agent's answer to Fetch. Error is empty when OK is true.
@@ -112,6 +116,11 @@ type Open struct {
 type ShellParams struct {
 	Cols int `json:"cols"`
 	Rows int `json:"rows"`
+	// RunAs is an app account the shell runs as instead of the agent's own account
+	// (M13, D-73). "" means the agent's own account, as before. An agent older than
+	// 0.13.0 ignores the field and would open the shell as its own account, which is
+	// why the server only sends it to a host whose hello listed that account.
+	RunAs string `json:"run_as,omitempty"`
 }
 
 // KindFiles is the file manager session (docs/protocol.md §4).
@@ -122,6 +131,11 @@ const KindFiles = "files"
 // `open` message. ReadOnly means the agent must refuse mkdir, rename and delete.
 type FilesParams struct {
 	ReadOnly bool `json:"readonly"`
+	// RunAs is an app account the file manager acts as (M13, D-73), like
+	// ShellParams.RunAs: "" is the agent's own account, and an agent older than 0.13.0
+	// ignores the field, which is why the server only sends it to a host that listed
+	// the account.
+	RunAs string `json:"run_as,omitempty"`
 }
 
 // KindTunnel carries a raw TCP connection to a port on the host
@@ -163,6 +177,10 @@ const KindDownload = "download"
 // DownloadParams are the parameters of a download session.
 type DownloadParams struct {
 	Path string `json:"path"`
+	// RunAs reads the file as another account (M13, D-73): "" is the agent's own, and an
+	// agent older than 0.13.0 ignores it, so the server only sends it to a host that listed
+	// the account.
+	RunAs string `json:"run_as,omitempty"`
 }
 
 // DownloadHeader is the first frame of a download session, a text frame. The
@@ -315,6 +333,15 @@ type Hello struct {
 	CPUCores     int      `json:"cpu_cores"`
 	MemTotal     uint64   `json:"mem_total"`
 	LANIPs       []string `json:"lan_ips"`
+	// User is the account the agent runs as (Linux only), and RunAs the app accounts it
+	// may switch to for one session (M13, D-73): only the ones that passed the agent's
+	// own checks and a `sudo` probe, never the raw -run-as list. RunAsDocker is the part
+	// of RunAs that is in the `docker` group, which is root by another road, so the
+	// dashboard can say so. An agent older than 0.13.0 sends none of them. The server
+	// shows them to administrators only, and accepts a run_as only if it is in RunAs.
+	User        string   `json:"user,omitempty"`
+	RunAs       []string `json:"run_as,omitempty"`
+	RunAsDocker []string `json:"run_as_docker,omitempty"`
 }
 
 // Heartbeat is sent every 20 seconds. Sizes are in bytes.

@@ -191,34 +191,34 @@ func TestFinishedFilesSessionsAreRememberedBriefly(t *testing.T) {
 	table := newSessionTable(time.Hour)
 	table.keepFor = 50 * time.Millisecond
 
-	files, err := table.create(7, "agent-a", protocol.KindFiles, actionFilesWrite, "")
+	files, err := table.create(7, "agent-a", protocol.KindFiles, actionFilesWrite, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	shell, err := table.create(7, "agent-a", protocol.KindShell, actionShell, "")
+	shell, err := table.create(7, "agent-a", protocol.KindShell, actionShell, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	table.end(files)
 	table.end(shell)
 
-	if user, agent, ok := table.changeOwner(files.id, protocol.KindFiles); !ok || user != 7 || agent != "agent-a" {
+	if user, agent, _, ok := table.changeOwner(files.id, protocol.KindFiles); !ok || user != 7 || agent != "agent-a" {
 		t.Errorf("owner of the ended files session = %d, %q, %v, want 7, agent-a, true", user, agent, ok)
 	}
-	if _, _, ok := table.changeOwner(files.id, protocol.KindDocker); ok {
+	if _, _, _, ok := table.changeOwner(files.id, protocol.KindDocker); ok {
 		t.Error("a files session must not pass as a docker session")
 	}
-	if _, _, ok := table.changeOwner(shell.id, protocol.KindFiles); ok {
+	if _, _, _, ok := table.changeOwner(shell.id, protocol.KindFiles); ok {
 		t.Error("an ended shell session must not be remembered: shells report no changes")
 	}
 
 	time.Sleep(80 * time.Millisecond)
-	if _, _, ok := table.changeOwner(files.id, protocol.KindFiles); ok {
+	if _, _, _, ok := table.changeOwner(files.id, protocol.KindFiles); ok {
 		t.Error("the owner should be forgotten after the keep time")
 	}
 
 	// The cleanup runs when the next session ends, so the map stays small.
-	next, err := table.create(8, "agent-b", protocol.KindFiles, actionFilesWrite, "")
+	next, err := table.create(8, "agent-b", protocol.KindFiles, actionFilesWrite, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

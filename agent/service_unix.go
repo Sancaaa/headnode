@@ -16,8 +16,10 @@ func DefaultConfigPath() string { return "/etc/headnode/agent.json" }
 func LogHint() string { return "Logs: journalctl -u headnode-agent -f" }
 
 // InstallService installs and starts the systemd service, running the agent as
-// runUser ("" means root).
-func InstallService(configPath, runUser string) error { return installSystemdService(configPath, runUser) }
+// runUser ("" means root), and allowed to switch to the runAs accounts (D-73).
+func InstallService(configPath, runUser string, runAs []string) error {
+	return installSystemdService(configPath, runUser, runAs)
+}
 
 // UninstallService stops and removes the systemd service.
 func UninstallService() error { return uninstallSystemdService() }

@@ -70,8 +70,13 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	if !s.requireHostAction(w, u, hostID, actionFilesRead, "you do not have permission to download files from this host") {
 		return
 	}
+	// As another account (M13, D-73): administrators only, and only an account the host offers.
+	runAs := r.URL.Query().Get("run_as")
+	if runAs != "" && !s.requireRunAsOnHost(w, u, hostID, runAs) {
+		return
+	}
 
-	stream, status, message := s.openHostFile(r.Context(), u.ID, hostID, path, currentTokenHash(r))
+	stream, status, message := s.openHostFile(r.Context(), u.ID, hostID, path, runAs, currentTokenHash(r))
 	if stream == nil {
 		if status != 0 { // 0: the browser went away while we waited
 			writeError(w, status, message)
@@ -87,7 +92,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	if head.Size < 0 {
 		size = "unknown (a folder, sent as a zip)"
 	}
-	s.audit(u.ID, hostID, "file_download", "path="+auditText(path)+" size="+size)
+	s.audit(u.ID, hostID, "file_download", "path="+auditText(path)+" size="+size+runAsDetail(runAs))
 
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream") // never something the browser would render
@@ -146,8 +151,14 @@ func (f *hostFile) close() {
 //
 // On failure it returns nil with the HTTP status and message to answer with.
 // Status 0 means the caller's own request ended while we waited: answer nothing.
-func (s *Server) openHostFile(ctx context.Context, userID int64, hostID, path, webTokenHash string) (*hostFile, int, string) {
-	sess, err := s.sessions.create(userID, hostID, protocol.KindDownload, actionFilesRead, webTokenHash)
+func (s *Server) openHostFile(ctx context.Context, userID int64, hostID, path, runAs, webTokenHash string) (*hostFile, int, string) {
+	// What keeps the session alive: reading files, or, as another account, still being an
+	// administrator (D-73), so losing it ends the download.
+	need := actionFilesRead
+	if runAs != "" {
+		need = actionRunAs
+	}
+	sess, err := s.sessions.create(userID, hostID, protocol.KindDownload, need, runAs, webTokenHash)
 	if err != nil {
 		slog.Error("create session", "err", err)
 		return nil, http.StatusInternalServerError, "internal error"
@@ -157,7 +168,7 @@ func (s *Server) openHostFile(ctx context.Context, userID int64, hostID, path, w
 		return nil, status, message
 	}
 
-	params, err := json.Marshal(protocol.DownloadParams{Path: path})
+	params, err := json.Marshal(protocol.DownloadParams{Path: path, RunAs: runAs})
 	if err != nil {
 		slog.Error("encode session parameters", "err", err)
 		return fail(http.StatusInternalServerError, "internal error")
@@ -247,6 +258,30 @@ func contentDisposition(name string) string {
 		return value
 	}
 	return "attachment"
+}
+
+// requireRunAsOnHost is requireRunAs for the endpoints that do not already have the
+// host's system at hand (a download, a pull): it looks it up first.
+func (s *Server) requireRunAsOnHost(w http.ResponseWriter, u user, hostID, runAs string) bool {
+	osName, exists, err := s.hostOS(hostID)
+	if err != nil {
+		internalError(w, "look up host", err)
+		return false
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "host not found")
+		return false
+	}
+	return s.requireRunAs(w, u, hostID, osName, runAs)
+}
+
+// runAsDetail is how a run-as appears at the end of an audit line: nothing for the
+// agent's own account, " run_as=app1" for another.
+func runAsDetail(runAs string) string {
+	if runAs == "" {
+		return ""
+	}
+	return " run_as=" + runAs
 }
 
 // auditText removes control characters from text that goes into the audit log,

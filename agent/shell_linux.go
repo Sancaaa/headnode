@@ -45,19 +45,35 @@ func runShell(ctx context.Context, conn *websocket.Conn, rawParams json.RawMessa
 	// text into the terminal arrives as one message. Same limit as the relay.
 	conn.SetReadLimit(1 << 20)
 
-	shell := pickShell([]string{os.Getenv("SHELL"), "/bin/bash", "/bin/sh"}, isExecutable)
-	if shell == "" {
-		conn.Close(websocket.StatusInternalError, "no shell found on this host")
-		return errors.New("no shell found")
-	}
+	var cmd *exec.Cmd
+	shell := "" // for the log: what is started
+	if params.RunAs != "" {
+		// Another account (M13, D-73). The chain is agent → sudo → helper → the account's
+		// login shell, so the PTY below is the helper's terminal, and the only shell under
+		// it is the account's own. helperCmd refuses a name that is not on the list that
+		// passed the agent's own checks, whatever the server asked for.
+		var err error
+		cmd, err = helperCmd(params.RunAs, "shell")
+		if err != nil {
+			conn.Close(websocket.StatusPolicyViolation, closeReason(err.Error()))
+			return err
+		}
+		shell = "helper shell as " + params.RunAs
+	} else {
+		shell = pickShell([]string{os.Getenv("SHELL"), "/bin/bash", "/bin/sh"}, isExecutable)
+		if shell == "" {
+			conn.Close(websocket.StatusInternalError, "no shell found on this host")
+			return errors.New("no shell found")
+		}
 
-	// The shell is started by itself with no arguments: never "sh -c <string>"
-	// (CLAUDE.md). What the user types goes to the shell's input, nowhere else.
-	cmd := exec.Command(shell)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color") // what xterm.js speaks
-	if home := os.Getenv("HOME"); home != "" {
-		if info, err := os.Stat(home); err == nil && info.IsDir() {
-			cmd.Dir = home
+		// The shell is started by itself with no arguments: never "sh -c <string>"
+		// (CLAUDE.md). What the user types goes to the shell's input, nowhere else.
+		cmd = exec.Command(shell)
+		cmd.Env = append(os.Environ(), "TERM=xterm-256color") // what xterm.js speaks
+		if home := os.Getenv("HOME"); home != "" {
+			if info, err := os.Stat(home); err == nil && info.IsDir() {
+				cmd.Dir = home
+			}
 		}
 	}
 
@@ -69,7 +85,7 @@ func runShell(ctx context.Context, conn *websocket.Conn, rawParams json.RawMessa
 		conn.Close(websocket.StatusInternalError, closeReason("cannot start a shell: "+err.Error()))
 		return fmt.Errorf("start %s: %w", shell, err)
 	}
-	slog.Info("shell started", "shell", shell, "pid", cmd.Process.Pid, "cols", cols, "rows", rows)
+	slog.Info("shell started", "shell", shell, "run_as", params.RunAs, "pid", cmd.Process.Pid, "cols", cols, "rows", rows)
 
 	// Only this goroutine waits for the shell, so the process is reaped as soon
 	// as it exits. The exit status is not needed.
@@ -152,6 +168,13 @@ func stopShell(cmd *exec.Cmd, ptmx *os.File, exited <-chan struct{}) {
 	// Something ignored the hangup. The shell has its own process group, whose
 	// id is the shell's pid, and a negative pid means "the whole group": the
 	// shell and everything it started in the foreground, vim and htop included.
+	//
+	// For a shell run as another account (D-73) the process we started is sudo, and
+	// the shell is another account's: we may not signal it, so these signals reach sudo
+	// only. That is still enough in practice: the hangup above comes from the kernel
+	// (it is not checked against any account), sudo passes SIGHUP on, and when sudo
+	// dies the terminal it held is closed, which hangs up the shell again. What is
+	// left, restarting the agent's unit, kills (cgroup) whatever is left.
 	pgid := cmd.Process.Pid
 	syscall.Kill(-pgid, syscall.SIGHUP)
 	if waitFor(exited, 2*time.Second) {

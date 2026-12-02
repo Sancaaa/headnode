@@ -69,6 +69,11 @@ func runFiles(ctx context.Context, conn *websocket.Conn, rawParams json.RawMessa
 			return err
 		}
 	}
+	// As another account (M13, D-73): the session is passed on to a helper that runs as
+	// that account, and the agent keeps the read-only rule and the audit reports.
+	if params.RunAs != "" {
+		return runFilesAs(ctx, conn, params, report)
+	}
 	// A save carries a whole small file (protocol.MaxEditBytes) as JSON text, which
 	// can be several times bigger once it is escaped.
 	conn.SetReadLimit(4 << 20)

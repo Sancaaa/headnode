@@ -20,12 +20,13 @@ func fakeSystem(t *testing.T, root bool) (calls *[]string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the service is Linux only (D-12)")
 	}
-	oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown := unitDir, isRoot, executable, systemctl, lookupUser, chownFile
+	oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown, oldSudoers := unitDir, isRoot, executable, systemctl, lookupUser, chownFile, sudoersFile
 	t.Cleanup(func() {
-		unitDir, isRoot, executable, systemctl, lookupUser, chownFile = oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown
+		unitDir, isRoot, executable, systemctl, lookupUser, chownFile, sudoersFile = oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown, oldSudoers
 	})
 
 	unitDir = t.TempDir()
+	sudoersFile = filepath.Join(t.TempDir(), "headnode-agent")
 	isRoot = func() bool { return root }
 	executable = func() (string, error) { return "/usr/local/bin/headnode-agent", nil }
 	// One account exists, alice (uid 1000). Nothing is really chowned.
@@ -54,7 +55,7 @@ func enrolledConfig(t *testing.T) string {
 }
 
 func TestUnitFile(t *testing.T) {
-	unit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "")
+	unit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +77,7 @@ func TestUnitFile(t *testing.T) {
 
 // The agent runs as the person who installed it: a terminal is that user's shell.
 func TestUnitFileRunsTheAgentAsTheGivenUser(t *testing.T) {
-	unit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "alice")
+	unit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "alice", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestUnitFileRunsTheAgentAsTheGivenUser(t *testing.T) {
 	// "root" asked for by name is written down as User=root: the same account as
 	// no line at all, but a choice. The install script reads the line to keep it on
 	// an update, and treats a unit with no line (an older install) as never chosen.
-	rootUnit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "root")
+	rootUnit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "root", nil)
 	if err != nil || !strings.Contains(rootUnit, "User=root\n") {
 		t.Errorf("a unit for root: err %v, want User=root in it:\n%s", err, rootUnit)
 	}
@@ -102,9 +103,81 @@ func TestUnitFileRunsTheAgentAsTheGivenUser(t *testing.T) {
 // account name could add a setting of its own.
 func TestUnitFileRefusesAUserNameThatIsNotAPlainAccountName(t *testing.T) {
 	for _, bad := range []string{"alice\nExecStartPre=/bin/evil", "al ice", "Alice", "1abc", "a;b", "a$b", "a%b", "a/b", strings.Repeat("a", 33), "-x"} {
-		if _, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", bad); err == nil {
+		if _, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", bad, nil); err == nil {
 			t.Errorf("user %q was accepted", bad)
 		}
+	}
+}
+
+// The accounts the agent may act as are on the ExecStart line: a file only root can
+// edit, which is what makes the list the host root's and not the server's (D-73).
+func TestUnitFileListsTheRunAsAccounts(t *testing.T) {
+	unit, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "hn", []string{"app1", "app2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ExecStart=/usr/local/bin/headnode-agent run -config /etc/headnode/agent.json -run-as app1,app2\n"
+	if !strings.Contains(unit, want) {
+		t.Errorf("the unit lacks %q:\n%s", want, unit)
+	}
+	// No accounts: no flag at all, so an update without the option is what it was.
+	plain, _ := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "hn", nil)
+	if strings.Contains(plain, "-run-as") {
+		t.Errorf("a unit with no accounts has a -run-as flag:\n%s", plain)
+	}
+}
+
+// A name goes into a line systemd reads, and root is never an account to act as.
+func TestUnitFileRefusesRunAsNamesThatAreNotPlainAccounts(t *testing.T) {
+	for _, bad := range []string{"app1\nExecStartPre=/bin/evil", "app 1", "App", "a;b", "a$b", "a%b", "-x", "root", ""} {
+		if _, err := unitFile("/usr/local/bin/headnode-agent", "/etc/headnode/agent.json", "hn", []string{"app1", bad}); err == nil {
+			t.Errorf("run-as name %q was accepted", bad)
+		}
+	}
+}
+
+func TestParseRunAs(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "",
+		"none":          "",
+		"app1":          "app1",
+		"app1,app2":     "app1,app2",
+		" app1 , app2 ": "app1,app2",
+		"app1,,app1":    "app1", // empty and repeated names are dropped
+	} {
+		got, err := ParseRunAs(in)
+		if err != nil || strings.Join(got, ",") != want {
+			t.Errorf("ParseRunAs(%q) = %v, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"root", "app1,root", "App", "a b", "x;y", "-u"} {
+		if _, err := ParseRunAs(bad); err == nil {
+			t.Errorf("ParseRunAs(%q) was accepted", bad)
+		}
+	}
+}
+
+func TestInstallServiceWritesTheRunAsListIntoTheUnit(t *testing.T) {
+	fakeSystem(t, true) // the only account that exists there is alice
+	if err := installSystemdService(enrolledConfig(t), "alice", []string{"app1", "app2"}); err != nil {
+		t.Fatal(err)
+	}
+	unit, _ := os.ReadFile(unitPath())
+	if !strings.Contains(string(unit), " -run-as app1,app2\n") {
+		t.Errorf("the unit does not carry the accounts:\n%s", unit)
+	}
+}
+
+func TestUninstallServiceRemovesTheSudoersRule(t *testing.T) {
+	fakeSystem(t, true)
+	if err := os.WriteFile(sudoersFile, []byte("alice ALL=(app1) NOPASSWD: x\n"), 0o440); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallSystemdService(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sudoersFile); err == nil {
+		t.Error("the sudoers rule is still there after uninstalling")
 	}
 }
 
@@ -118,10 +191,10 @@ func TestUnitFileRefusesPathsSystemdWouldMisreadOrExpand(t *testing.T) {
 		"relative/agent",
 		"/opt/new\nline/agent", // would start a new line in the unit
 	} {
-		if _, err := unitFile(bad, "/etc/headnode/agent.json", ""); err == nil {
+		if _, err := unitFile(bad, "/etc/headnode/agent.json", "", nil); err == nil {
 			t.Errorf("exe %q was accepted", bad)
 		}
-		if _, err := unitFile("/usr/local/bin/headnode-agent", bad, ""); err == nil {
+		if _, err := unitFile("/usr/local/bin/headnode-agent", bad, "", nil); err == nil {
 			t.Errorf("config %q was accepted", bad)
 		}
 	}
@@ -131,7 +204,7 @@ func TestInstallServiceWritesTheUnitAndStartsIt(t *testing.T) {
 	calls := fakeSystem(t, true)
 	config := enrolledConfig(t)
 
-	if err := installSystemdService(config, ""); err != nil {
+	if err := installSystemdService(config, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	unit, err := os.ReadFile(unitPath())
@@ -149,7 +222,7 @@ func TestInstallServiceWritesTheUnitAndStartsIt(t *testing.T) {
 	}
 
 	// Running it again is fine, and does not break anything.
-	if err := installSystemdService(config, ""); err != nil {
+	if err := installSystemdService(config, "", nil); err != nil {
 		t.Errorf("a second install failed: %v", err)
 	}
 }
@@ -163,7 +236,7 @@ func TestInstallServiceAsAnotherUserGivesThemTheCredentials(t *testing.T) {
 	}
 	config := enrolledConfig(t)
 
-	if err := installSystemdService(config, "alice"); err != nil {
+	if err := installSystemdService(config, "alice", nil); err != nil {
 		t.Fatal(err)
 	}
 	unit, _ := os.ReadFile(unitPath())
@@ -177,7 +250,7 @@ func TestInstallServiceAsAnotherUserGivesThemTheCredentials(t *testing.T) {
 
 	// An account that does not exist: nothing is installed.
 	fakeSystem(t, true)
-	err := installSystemdService(enrolledConfig(t), "nobody-here")
+	err := installSystemdService(enrolledConfig(t), "nobody-here", nil)
 	if err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("unknown user: error = %v, want it to say the user does not exist", err)
 	}
@@ -185,14 +258,14 @@ func TestInstallServiceAsAnotherUserGivesThemTheCredentials(t *testing.T) {
 		t.Error("a unit was written for a user that does not exist")
 	}
 	// And a name that is not a name at all is refused before any lookup.
-	if err := installSystemdService(enrolledConfig(t), "a b"); err == nil {
+	if err := installSystemdService(enrolledConfig(t), "a b", nil); err == nil {
 		t.Error("a user name with a space was accepted")
 	}
 }
 
 func TestInstallServiceNeedsRootAndAnEnrolledHost(t *testing.T) {
 	calls := fakeSystem(t, false)
-	if err := installSystemdService(enrolledConfig(t), ""); !errors.Is(err, errNotRoot) {
+	if err := installSystemdService(enrolledConfig(t), "", nil); !errors.Is(err, errNotRoot) {
 		t.Errorf("as a normal user: error = %v, want %v", err, errNotRoot)
 	}
 	if len(*calls) != 0 {
@@ -200,7 +273,7 @@ func TestInstallServiceNeedsRootAndAnEnrolledHost(t *testing.T) {
 	}
 
 	calls = fakeSystem(t, true)
-	err := installSystemdService(filepath.Join(t.TempDir(), "nothing.json"), "")
+	err := installSystemdService(filepath.Join(t.TempDir(), "nothing.json"), "", nil)
 	if err == nil || !strings.Contains(err.Error(), "enroll this host first") {
 		t.Errorf("without credentials: error = %v, want it to say to enroll first", err)
 	}
@@ -211,7 +284,7 @@ func TestInstallServiceNeedsRootAndAnEnrolledHost(t *testing.T) {
 
 func TestUninstallServiceRemovesTheUnit(t *testing.T) {
 	calls := fakeSystem(t, true)
-	if err := installSystemdService(enrolledConfig(t), ""); err != nil {
+	if err := installSystemdService(enrolledConfig(t), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	*calls = nil

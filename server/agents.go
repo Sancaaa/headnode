@@ -30,6 +30,11 @@ const (
 type onlineAgent struct {
 	conn      *websocket.Conn
 	heartbeat *protocol.Heartbeat // nil until the first heartbeat arrives
+	// The accounts this connection's hello said the agent can act as (D-73). Kept here,
+	// not read back from the database, so a run-as is checked against what the agent said
+	// on the connection that is open now: an agent that was updated or reconfigured and
+	// reconnected replaces the list, and an offline host has none.
+	runAs []string
 }
 
 // registry is the in-memory "who is online" map (architecture.md §3.1).
@@ -141,6 +146,24 @@ func (r *registry) vncPassword(id string) string {
 	return a.heartbeat.VNCPassword
 }
 
+// offersRunAs says whether the host is online and its current hello lists the account
+// (D-73). Only handleOpenSession and the download and transfer endpoints use it, after
+// checking that the user is an admin.
+func (r *registry) offersRunAs(id, account string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.online[id]
+	if !ok || account == "" {
+		return false
+	}
+	for _, name := range a.runAs {
+		if name == account {
+			return true
+		}
+	}
+	return false
+}
+
 // authenticateAgent checks "Authorization: Bearer <agent_id>.<agent_secret>"
 // and returns the agent id.
 func (s *Server) authenticateAgent(r *http.Request) (agentID string, ok bool) {
@@ -207,6 +230,14 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The agent is trusted about its own host, but what it says here ends up in a
+	// database and in a page, so only plain account names are kept (D-73).
+	hello.RunAs = cleanRunAs(hello.RunAs)
+	hello.RunAsDocker = cleanRunAs(hello.RunAsDocker)
+	if hello.OS != "linux" {
+		hello.User, hello.RunAs, hello.RunAsDocker = "", nil, nil // run-as is Linux only
+	}
+
 	// Store our own re-encoding of the decoded struct, not the raw bytes, so
 	// only known fields end up in the database.
 	infoJSON, err := json.Marshal(hello)
@@ -230,7 +261,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	me := &onlineAgent{conn: conn}
+	me := &onlineAgent{conn: conn, runAs: cleanRunAs(hello.RunAs)}
 	if old := s.agents.add(agentID, me); old != nil {
 		// The agent reconnected before we noticed its old connection was dead.
 		// CloseNow, not Close: the old connection is probably half-dead and

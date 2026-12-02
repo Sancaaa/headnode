@@ -9,6 +9,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -36,6 +39,7 @@ type session struct {
 	agentID      string // the one agent (host) that may attach
 	kind         string
 	need         action // permission required to attach and to keep the session open
+	runAs        string // the account the session runs as on the host, "" = the agent's own (D-73)
 	webTokenHash string // hash of the login token that created this session
 	opened       time.Time
 
@@ -72,6 +76,7 @@ type finishedSession struct {
 	userID  int64
 	agentID string
 	kind    string
+	runAs   string    // the account it ran as, "" = the agent's own (D-73)
 	at      time.Time // when it ended
 }
 
@@ -94,7 +99,7 @@ func newSessionTable(pairTimeout time.Duration) *sessionTable {
 }
 
 // create makes a session and starts its countdown.
-func (t *sessionTable) create(userID int64, agentID, kind string, need action, webTokenHash string) (*session, error) {
+func (t *sessionTable) create(userID int64, agentID, kind string, need action, runAs, webTokenHash string) (*session, error) {
 	// 128 random bits: nobody can guess a session id (architecture.md §3.2).
 	suffix, err := randomHex(16)
 	if err != nil {
@@ -106,6 +111,7 @@ func (t *sessionTable) create(userID int64, agentID, kind string, need action, w
 		agentID:      agentID,
 		kind:         kind,
 		need:         need,
+		runAs:        runAs,
 		webTokenHash: webTokenHash,
 		opened:       time.Now(),
 		agentConn:    make(chan *websocket.Conn, 1),
@@ -232,23 +238,23 @@ func (t *sessionTable) rememberLocked(sess *session) {
 			delete(t.finished, id)
 		}
 	}
-	t.finished[sess.id] = finishedSession{userID: sess.userID, agentID: sess.agentID, kind: sess.kind, at: now}
+	t.finished[sess.id] = finishedSession{userID: sess.userID, agentID: sess.agentID, kind: sess.kind, runAs: sess.runAs, at: now}
 }
 
 // changeOwner says who a session of the given kind (files or docker) was opened
 // for and on which host, whether it is still running or ended a moment ago. A
 // report that names a session of another kind is bogus: a files report about a
 // docker session, or anything about a shell, is not answered with an owner.
-func (t *sessionTable) changeOwner(id, kind string) (userID int64, agentID string, ok bool) {
+func (t *sessionTable) changeOwner(id, kind string) (userID int64, agentID, runAs string, ok bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if sess := t.byID[id]; sess != nil {
-		return sess.userID, sess.agentID, sess.kind == kind
+		return sess.userID, sess.agentID, sess.runAs, sess.kind == kind
 	}
 	if old, found := t.finished[id]; found && old.kind == kind && time.Since(old.at) <= t.keepFor {
-		return old.userID, old.agentID, true
+		return old.userID, old.agentID, old.runAs, true
 	}
-	return 0, "", false
+	return 0, "", "", false
 }
 
 func (sess *session) claimBrowser() bool {
@@ -298,6 +304,7 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 			Cols   int    `json:"cols"`
 			Rows   int    `json:"rows"`
 			Target string `json:"target"`
+			RunAs  string `json:"run_as"`
 		} `json:"params"`
 	}
 	if !readJSON(w, r, &req) {
@@ -323,6 +330,24 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
+
+	// Acting as another account on the host (M13, D-73). Three things must be true, and
+	// the agent and sudo check two more: the user is a global administrator (actionRunAs
+	// is in no role), the host is Linux, and the account is in the hello of the
+	// connection that is open right now. The last one is also what keeps an agent older
+	// than 0.13.0 safe: it ignores run_as and would open the session as its own account,
+	// and it never lists accounts, so it is never asked.
+	runAs := req.Params.RunAs
+	if runAs != "" {
+		if req.Kind != protocol.KindShell && req.Kind != protocol.KindFiles {
+			writeError(w, http.StatusBadRequest, "run_as is only for terminal and file sessions")
+			return
+		}
+		if !s.requireRunAs(w, u, hostID, osName, runAs) {
+			return
+		}
+	}
+
 	// What the session may do depends on its kind and on the user's role. The
 	// agent gets these parameters from the server, never from the browser, so
 	// nobody can give themselves more than their role allows. The relay does not
@@ -376,7 +401,12 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cols, rows := protocol.ClampSize(req.Params.Cols, req.Params.Rows)
-		kindParams = protocol.ShellParams{Cols: cols, Rows: rows}
+		kindParams = protocol.ShellParams{Cols: cols, Rows: rows, RunAs: runAs}
+		if runAs != "" {
+			// What keeps the session alive is being an administrator, not the role: a
+			// user who loses it is cut off by endUnauthorized (D-73).
+			need = actionRunAs
+		}
 	case protocol.KindDocker:
 		// The Docker socket is root on the host: a container can mount "/", and even
 		// listing containers shows their environment. So this is as strong as a shell
@@ -419,7 +449,12 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		} else {
 			need = actionFilesWrite
 		}
-		kindParams = protocol.FilesParams{ReadOnly: readOnly}
+		if runAs != "" {
+			// An administrator can always write (so readOnly is false here), and what keeps
+			// the session alive is still being one, not a role (D-73).
+			need = actionRunAs
+		}
+		kindParams = protocol.FilesParams{ReadOnly: readOnly, RunAs: runAs}
 	}
 	params, err := json.Marshal(kindParams)
 	if err != nil {
@@ -427,7 +462,7 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := s.sessions.create(u.ID, hostID, req.Kind, need, currentTokenHash(r))
+	sess, err := s.sessions.create(u.ID, hostID, req.Kind, need, runAs, currentTokenHash(r))
 	if err != nil {
 		internalError(w, "create session", err)
 		return
@@ -446,6 +481,9 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail := "kind=" + sess.kind
+	if runAs != "" {
+		detail += " run_as=" + runAs
+	}
 	reply := map[string]any{"id": sess.id}
 	if sess.kind == protocol.KindFiles {
 		detail += fmt.Sprintf(" readonly=%t", readOnly)
@@ -465,6 +503,59 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	s.audit(u.ID, hostID, "session_open", detail)
 	w.Header().Set("Cache-Control", "no-store") // it can hold a VNC password
 	writeJSON(w, http.StatusCreated, reply)
+}
+
+// accountNameRe is a Linux account name as the agent and install.sh accept it (D-73).
+var accountNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+
+// cleanRunAs keeps the plain account names of a hello's list, once each and never
+// root, and at most 32 of them. The same accounts are refused by the installer and the
+// agent, so this is the third time: a host that says "root" is wrong or lying, and
+// either way the server must not offer it.
+func cleanRunAs(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if name == "root" || !accountNameRe.MatchString(name) || slices.Contains(out, name) {
+			continue
+		}
+		if out = append(out, name); len(out) == 32 {
+			break
+		}
+	}
+	return out
+}
+
+// requireRunAs is the server's whole answer to "may this user act as this account on
+// this host" (D-73), the one place that says it for a session, a download, a pull and a
+// file send. It writes the refusal and returns false, or returns true to go on:
+// a global administrator (403 for anyone else, whatever their role), a Linux host, a host
+// that is online (409), and an account in the hello of the connection that is open now
+// (400). The agent, and then sudo, check again.
+//
+// osName is the host's system as the server stored it.
+func (s *Server) requireRunAs(w http.ResponseWriter, u user, hostID, osName, runAs string) bool {
+	allowed, err := s.can(u, hostID, actionRunAs)
+	if err != nil {
+		internalError(w, "check permission", err)
+		return false
+	}
+	if !allowed {
+		writeError(w, http.StatusForbidden, "only administrators may run as another account")
+		return false
+	}
+	if osName != "linux" {
+		writeError(w, http.StatusBadRequest, "running as another account is only supported on Linux hosts")
+		return false
+	}
+	if online, _ := s.agents.status(hostID); !online {
+		writeError(w, http.StatusConflict, "host offline")
+		return false
+	}
+	if !s.agents.offersRunAs(hostID, runAs) {
+		writeError(w, http.StatusBadRequest, "this host does not offer the account "+strconv.Quote(runAs))
+		return false
+	}
+	return true
 }
 
 func (s *Server) hostOS(id string) (osName string, exists bool, err error) {
@@ -563,7 +654,11 @@ func (s *Server) handleUISession(w http.ResponseWriter, r *http.Request) {
 
 	duration := time.Since(started).Round(time.Second)
 	slog.Info("session ended", "session", sess.id, "duration", duration)
-	s.audit(u.ID, sess.agentID, "session_close", fmt.Sprintf("kind=%s duration=%s", sess.kind, duration))
+	detail := fmt.Sprintf("kind=%s duration=%s", sess.kind, duration)
+	if sess.runAs != "" {
+		detail += " run_as=" + sess.runAs
+	}
+	s.audit(u.ID, sess.agentID, "session_close", detail)
 }
 
 // handleAgentSession is the agent's side: GET /agent/sessions/{id}, a

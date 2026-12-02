@@ -65,7 +65,7 @@ var auditActions = map[string]string{
 // The log trusts what the agent says about the change itself. That is accepted:
 // an agent that lies is already in control of its own machine.
 func (s *Server) recordFileChange(agentID string, c protocol.FileChange) {
-	userID, ownerAgent, ok := s.sessions.changeOwner(c.SessionID, protocol.KindFiles)
+	userID, ownerAgent, runAs, ok := s.sessions.changeOwner(c.SessionID, protocol.KindFiles)
 	if !ok || ownerAgent != agentID {
 		// Same answer for "no such session" and "somebody else's": no hints.
 		slog.Warn("dropped a file change report for an unknown session", "agent_id", agentID, "session", c.SessionID)
@@ -94,6 +94,11 @@ func (s *Server) recordFileChange(agentID string, c protocol.FileChange) {
 	if !c.OK {
 		detail += " FAILED: " + clip(auditText(c.Error), maxAuditError)
 	}
+	if runAs != "" {
+		// The account the session acted as, from the session record and not from the
+		// report: the agent says what happened, the server knows who and as whom (D-73).
+		detail += " run_as=" + runAs
+	}
 	s.audit(userID, agentID, action, detail)
 }
 
@@ -107,7 +112,7 @@ const maxAuditCommand = 400
 // a docker session opened on the very agent that is reporting. Docker's refusals
 // are reported too, and are audited as FAILED with Docker's own message.
 func (s *Server) recordDockerChange(agentID string, c protocol.DockerChange) {
-	userID, ownerAgent, ok := s.sessions.changeOwner(c.SessionID, protocol.KindDocker)
+	userID, ownerAgent, _, ok := s.sessions.changeOwner(c.SessionID, protocol.KindDocker)
 	if !ok || ownerAgent != agentID {
 		// Same answer for "no such session" and "somebody else's": no hints.
 		slog.Warn("dropped a docker change report for an unknown session", "agent_id", agentID, "session", c.SessionID)

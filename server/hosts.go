@@ -329,6 +329,12 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 			if err := json.Unmarshal([]byte(infoJSON), &info); err != nil {
 				slog.Error("decode stored hello", "agent_id", h.ID, "err", err) // show the host without info rather than failing the whole list
 			} else {
+				// Which account the agent runs as and which others it can act as are for
+				// administrators only: nobody else may use them, and a list of the accounts
+				// of a host is worth hiding from people who cannot (D-73).
+				if !u.IsAdmin {
+					info.User, info.RunAs, info.RunAsDocker = "", nil, nil
+				}
 				h.Info = &info
 			}
 		}

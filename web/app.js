@@ -868,13 +868,35 @@ function renderTerminalPage(host) {
   const box = h('div', { class: 'terminal' });
   const status = h('span', { class: 'sub' });
   const reconnect = h('button', { class: 'btn', type: 'button', hidden: '' }, 'Reconnect');
+  const runAs = runAsSelect(host);
   // Escape is kept for the terminal in full screen (vim needs it), see fullscreenButton.
-  page.push(box, h('div', { class: 'terminal-bar' }, status, reconnect, fullscreenButton(box, ['Escape'])));
+  page.push(box, h('div', { class: 'terminal-bar' },
+    runAs ? [h('label', { class: 'sub' }, 'Run as'), runAs] : null,
+    status, reconnect, fullscreenButton(box, ['Escape'])));
 
   // xterm measures its box to decide how many columns fit, so the box has to be
   // on the page first. This runs right after refresh() has inserted the nodes.
-  queueMicrotask(() => mountTerminal(host, box, status, reconnect));
+  queueMicrotask(() => mountTerminal(host, box, status, reconnect, runAs));
   return page;
+}
+
+// The accounts an administrator may open a session as on this host (M13, D-73). The
+// server sends them to administrators only, so for everybody else this is empty and no
+// "Run as" is drawn: hiding it is a courtesy, the server refuses anyone else anyway.
+function runAsAccounts(host) {
+  return (host.info && host.info.run_as) || [];
+}
+
+// The "Run as" choice: the agent's own account first (the default, and what a session
+// has always been), then each account the host offers. null when there is nothing to
+// choose. An account in the docker group is marked, because it is root by another road.
+function runAsSelect(host) {
+  const accounts = runAsAccounts(host);
+  if (accounts.length === 0) return null;
+  const docker = (host.info && host.info.run_as_docker) || [];
+  return h('select', { class: 'input input-small', 'aria-label': 'Run as' },
+    h('option', { value: '' }, (host.info.user || 'the agent') + ' (agent account)'),
+    accounts.map((name) => h('option', { value: name }, docker.includes(name) ? name + ' (in the docker group)' : name)));
 }
 
 // A button that shows the terminal or the remote screen in the browser's own full-screen
@@ -917,7 +939,7 @@ function plain(text) {
   return String(text || '').replace(/[\u0000-\u001f\u007f]/g, '');
 }
 
-function mountTerminal(host, box, status, reconnect) {
+function mountTerminal(host, box, status, reconnect, runAs) {
   if (!window.Terminal || !window.FitAddon) {
     box.replaceChildren(h('div', { class: 'notice' },
       'The terminal library is missing. Download xterm.js into web/vendor (see web/vendor/README.md) and restart the server.'));
@@ -952,12 +974,23 @@ function mountTerminal(host, box, status, reconnect) {
   const observer = new ResizeObserver(() => fit.fit());
   observer.observe(box);
 
+  // Who the terminal is for: '' is the agent's own account.
+  const account = () => (runAs ? runAs.value : '');
+  // The page says whose terminal this is, NAME@host, as a shell prompt does.
+  const label = () => (account() ? account() + '@' + host.name : host.name);
+
+  // Counts the connects: an account chosen twice in a row must not leave two sockets.
+  let attempt = 0;
   async function connect() {
+    const mine = ++attempt;
     reconnect.hidden = true;
     status.textContent = 'Connecting…';
-    const result = await api('POST', '/api/hosts/' + host.id + '/sessions',
-      { kind: 'shell', params: { cols: term.cols, rows: term.rows } });
-    if (disposed) return;
+    const who = account();
+    document.title = label() + ' · headnode';
+    const params = { cols: term.cols, rows: term.rows };
+    if (who) params.run_as = who;
+    const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'shell', params });
+    if (disposed || mine !== attempt) return; // closed, or another account was chosen meanwhile
     if (!result.ok) {
       term.write('\r\n' + plain(errorText(result)) + '\r\n');
       status.textContent = 'Not connected';
@@ -968,7 +1001,7 @@ function mountTerminal(host, box, status, reconnect) {
     ws = openSocket(result.data.id);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      status.textContent = 'Connected';
+      status.textContent = who ? 'Connected as ' + label() : 'Connected';
       term.focus();
     };
     ws.onmessage = (event) => {
@@ -986,6 +1019,20 @@ function mountTerminal(host, box, status, reconnect) {
     term.clear();
     connect();
   });
+  // Choosing another account ends this terminal and opens one for that account. The old
+  // socket's close handler is taken off first: it would write "[session closed]" into
+  // the terminal of the new account.
+  if (runAs) {
+    runAs.addEventListener('change', () => {
+      if (ws) {
+        ws.onclose = null;
+        ws.close(1000);
+        ws = null;
+      }
+      term.clear();
+      connect();
+    });
+  }
 
   pageSession = {
     dispose() {
@@ -1420,16 +1467,17 @@ function renderFilesPage(host) {
     return page;
   }
   const box = h('div', { class: 'files' });
+  const runAs = runAsSelect(host); // admins only, and only where the host lists accounts (D-73)
   page.push(box);
   // Like the terminal: built once the box is on the page, and never redrawn by the poll.
-  queueMicrotask(() => mountFiles(host, box));
+  queueMicrotask(() => mountFiles(host, box, runAs));
   return page;
 }
 
 // The file manager talks to the agent over one session WebSocket. It sends a
 // JSON request with an id, and the agent answers with the same id (protocol.md
 // §4), so several requests can be in flight and each answer finds its caller.
-function mountFiles(host, box) {
+function mountFiles(host, box, runAs) {
   let ws = null;
   let disposed = false;
   let readonly = true;  // until the server says otherwise
@@ -1460,7 +1508,12 @@ function mountFiles(host, box) {
   const uploadButton = iconButton('Upload', ICON_UPLOAD, () => uploadDialog());
   uploadButton.hidden = true;
   const reconnect = h('button', { class: 'btn', type: 'button', hidden: '' }, 'Reconnect');
-  const bar = h('div', { class: 'path-bar' }, backButton, crumbsBox, reloadButton, newFolder, uploadButton, reconnect);
+  // Who is browsing: the account chosen in "Run as", and a badge that says so whenever it is
+  // not the agent's own. Nothing here when the host offers no accounts (D-73).
+  const account = () => (runAs ? runAs.value : '');
+  const accountBadge = h('span', { class: 'tag', hidden: '', title: 'Every file here is seen and changed as this account' });
+  const bar = h('div', { class: 'path-bar' }, backButton, crumbsBox, reloadButton, newFolder, uploadButton,
+    runAs ? [h('label', { class: 'sub' }, 'Run as'), runAs, accountBadge] : null, reconnect);
   // Narrowing and showing: both only change what is drawn, never what the host is
   // asked, so they are instant even in a folder with thousands of entries.
   const filterInput = h('input', {
@@ -1789,7 +1842,8 @@ function mountFiles(host, box) {
     const downloadLabel = entry.is_dir ? 'Download as zip' : 'Download';
     actions.push(h('a', {
       class: 'icon-button',
-      href: '/api/hosts/' + host.id + '/download?path=' + encodeURIComponent(path),
+      href: '/api/hosts/' + host.id + '/download?path=' + encodeURIComponent(path) +
+        (account() ? '&run_as=' + encodeURIComponent(account()) : ''), // read as the account on show (D-73)
       download: '',
       title: downloadLabel,
       'aria-label': downloadLabel,
@@ -1994,6 +2048,8 @@ function mountFiles(host, box) {
       agent_ids: [host.id],
       dest_path: joinPath(dir, saveAs),
       mode,
+      // Saved as the account on show, so the file belongs to it (D-73).
+      ...(account() ? { run_as: account() } : {}),
     });
     if (!created.ok) return errorText(created);
 
@@ -2034,7 +2090,10 @@ function mountFiles(host, box) {
     for (let i = 0; i < items.length; i++) {
       const prefix = items.length > 1 ? '(' + (i + 1) + ' of ' + items.length + ') ' : '';
       message.textContent = prefix + 'Copying "' + items[i].name + '" from ' + host.name + ' to the server…';
-      const result = await api('POST', '/api/hosts/' + host.id + '/pull', { path: joinPath(dir, items[i].name) });
+      const result = await api('POST', '/api/hosts/' + host.id + '/pull', {
+        path: joinPath(dir, items[i].name),
+        ...(account() ? { run_as: account() } : {}), // read as the account on show (D-73)
+      });
       if (disposed) return;
       if (result.ok) {
         staged.push({ id: result.data.id, name: result.data.name, size: result.data.size, archive: result.data.archive, from: host.name });
@@ -2372,7 +2431,11 @@ function mountFiles(host, box) {
   async function connect() {
     reconnect.hidden = true;
     message.textContent = 'Connecting…';
-    const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'files', params: {} });
+    const who = account();
+    const params = who ? { run_as: who } : {};
+    accountBadge.hidden = !who;
+    accountBadge.textContent = who ? 'as ' + who : '';
+    const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'files', params });
     if (disposed) return;
     if (!result.ok) {
       message.textContent = errorText(result);
@@ -2399,6 +2462,8 @@ function mountFiles(host, box) {
         // First time: start in the agent's home folder.
         const home = await attempt('home');
         await load(home.ok && home.data.path ? home.data.path : '/');
+        // An app account's home is often missing (/nonexistent): then start at the root.
+        if (dir === null) await load('/');
       } else {
         await load(dir, false); // after a reconnect: same folder, not a step in the history
       }
@@ -2412,6 +2477,30 @@ function mountFiles(host, box) {
     };
   }
   reconnect.addEventListener('click', connect);
+  // Choosing another account ends this session and starts a new one for it, in that
+  // account's home. Nothing of the old listing stays: it is what another account saw.
+  if (runAs) {
+    runAs.addEventListener('change', () => {
+      if (ws) {
+        ws.onclose = null;
+        ws.close(1000);
+        ws = null;
+      }
+      for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
+      pending.clear();
+      dir = null;
+      backStack.length = 0;
+      backButton.disabled = true;
+      entries = [];
+      selected.clear();
+      filterInput.value = '';
+      filterText = '';
+      crumbs.replaceChildren();
+      listing.replaceChildren();
+      summary.textContent = '';
+      connect();
+    });
+  }
 
   pageSession = {
     dispose() {
@@ -4257,6 +4346,13 @@ async function sendFileDialog(staged = []) {
     for (const { box } of choices) if (!box.disabled) box.checked = true;
   });
   const status = h('div', { class: 'sub' });
+  // Run as: the accounts any of these hosts offers (administrators only: the server
+  // sends the list to nobody else). A host that does not offer the one picked is
+  // refused on its own and the others go ahead (D-73).
+  const accounts = [...new Set(targets.flatMap((host) => (host.info && host.info.run_as) || []))].sort();
+  const runAs = accounts.length === 0 ? null : h('select', { class: 'input', name: 'run_as', 'aria-label': 'Run as' },
+    h('option', { value: '' }, 'The agent account on each host'),
+    accounts.map((account) => h('option', { value: account }, account)));
 
   openDialog({
     title: 'Send to hosts',
@@ -4272,6 +4368,7 @@ async function sendFileDialog(staged = []) {
         : 'Folder on each host (must exist)', folder),
       field('Save as (when sending one file)', name),
       modeField,
+      ...(runAs ? [field('Save as this account (the files then belong to it; a host that does not offer it is refused)', runAs)] : []),
       h('div', { class: 'field' }, h('span', {}, 'Hosts'), picker, selectAll),
       status,
     ],
@@ -4321,6 +4418,7 @@ async function sendFileDialog(staged = []) {
           const body = isFolder(item)
             ? { file_id: fileId, agent_ids: selected, dest_path: dir, extract: true }
             : { file_id: fileId, agent_ids: selected, dest_path: joinPath(dir, fileName), mode: mode.value.trim() };
+          if (runAs && runAs.value) body.run_as = runAs.value;
           const created = await api('POST', '/api/transfers', body);
           if (created.ok) started.push(created.data.id);
           else problem = errorText(created);

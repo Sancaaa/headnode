@@ -70,7 +70,11 @@ func serviceCommandLine(exe, config string) string {
 //
 // The service runs as LocalSystem, like the agent does on Linux as root: it
 // manages the machine for the people the server says may.
-func InstallService(configPath, runUser string) error {
+func InstallService(configPath, runUser string, runAs []string) error {
+	if len(runAs) > 0 {
+		// Run-as is a Linux feature (it needs sudo): D-73.
+		return errors.New("-run-as is not supported on Windows")
+	}
 	if runUser != "" {
 		// A Windows service runs as a named account only with that account's
 		// password. The agent has no shell here (D-44), so what it can reach is

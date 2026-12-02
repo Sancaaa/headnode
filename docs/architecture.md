@@ -26,7 +26,7 @@ So the agent opens an outbound connection to a public server, and that connectio
 | Component | Responsible for | Not responsible for |
 |---|---|---|
 | **headnode** (server) | User login, storing data, knowing which agents are online, sending commands to agents, connecting sessions | TLS (Caddy's job, `D-07`), executing anything on a host |
-| **headnode-agent** | Reporting host info; running shell, file, tunnel and Docker sessions **only** when the server asks; starting and stopping the host's VNC server when asked (D-51, D-54); on Linux, talking to the host's Docker Engine on its socket (D-70); on Windows, a tray icon for the person at the machine (D-57) | Storing user data, authorization decisions |
+| **headnode-agent** | Reporting host info; running shell, file, tunnel and Docker sessions **only** when the server asks (and, on Linux for administrators, acting as a few app accounts for one session at a time through `sudo` and its own `helper` mode, D-73); starting and stopping the host's VNC server when asked (D-51, D-54); on Linux, talking to the host's Docker Engine on its socket (D-70); on Windows, a tray icon for the person at the machine (D-57) | Storing user data, authorization decisions |
 | **hnctl** | Opening a local port on the laptop and forwarding it through the server to a target host | — |
 | **Caddy** | Let's Encrypt certificates, HTTPS | Application logic |
 
@@ -137,6 +137,8 @@ audit_log      id, at, user_id, agent_id, action, detail
 | `operator` (per group) | its groups | ✓ | ✓ | ✓ | — |
 | `viewer` (per group) | its groups | — | ✓ | — | — |
 
+**Run as another account (M13, D-73)** is a separate action, `run_as`, that **no role has**: `can()` answers true for a global admin and false for everyone else, an operator included. Every run-as session (a terminal, a file manager, a download) uses it as the permission it needs to stay alive, so a user who stops being an admin has them ended at once, like any lost permission. A file send as an account checks it for the request and answers per host.
+
 All checks go through **one function**, `can(user, agent, action)`, so they are easy to audit.
 
 ## 7. Security
@@ -152,6 +154,8 @@ This system is effectively a "master key" to every host, so the items below are 
 | Command injection | No `sh -c` with concatenated strings; arguments are always separate |
 | Abuse by a legitimate user | Audit log: login, enroll, session open, file operations, file sends |
 | Login brute force | Growing delay after repeated failures per IP (simple, in memory) |
+
+**Run as an app account (D-73).** The agent stays one non-root account and may act as a short list of others for one session, through `sudo -n -u NAME -- <agent program> helper <shell|files|download|put>`; the helper is the same program, started by sudo, and the sudoers rule names only that. Three independent checks must all pass, so a compromised server still cannot reach an account the host's root did not list: the **server** (a global admin, a Linux host, and the account in the `hello` of the connection that is open now), the **agent** (the account is in its own `-run-as` list, which is in its service unit and so only root's to change, passed a `sudo` probe, and is not uid 0, the agent's own account or in `sudo`/`wheel`/`admin`; and the agent program and its folder belong to root), and **sudo** itself (`/etc/sudoers.d/headnode-agent`, written by the installer after `visudo -cf`). What the helper says is untrusted: the agent bounds each line (8 MB), checks ids, re-encodes the answers, enforces read-only sessions itself, and makes the `file_change` audit reports itself from the request and the answer, never from the helper, because an app that is broken into could rewrite its own helper's output. The helper never sees the agent's credentials: for a file send the agent downloads and the helper only writes. The residual risk is that the sudoers rule is for the agent's **account**: whoever controls it controls the listed accounts too, so hosts that use run-as should have a dedicated agent account (no password, no SSH key). An app account in the `docker` group is root by another road: the installer warns, and the agent reports it. The agent cannot signal another account's processes: the PTY's hangup, `sudo`'s relay of it, helpers that end when their input closes, and the service's cgroup (a restart kills everything) are what end them.
 
 Limitation **accepted** for now: the agent usually runs as root/SYSTEM. Anyone allowed to open a shell on a host is treated as allowed to do anything on that host.
 
@@ -185,6 +189,9 @@ server/                     one package, split by FILE:
 agent/                      conn.go (control + reconnect), shell.go, files.go, download.go, fetch.go, tunnel.go, sysinfo.go,
                             docker.go (the session loop and the heartbeat probe), docker_api.go (the Engine API on the socket),
                             docker_compose.go (stacks from labels, the `docker compose` CLI),
+                            runas*.go (which app accounts the agent may act as, and their sudo probe), helper*.go (`headnode-agent helper`, the part
+                            that runs as the app account), files_runas.go and transfer_runas.go (the agent's side of a files session, a download and a
+                            file send as another account, D-73),
                             service*.go (systemd unit, Windows service), vnc*.go (start and stop a VNC server),
                             tray*.go + trayicon.go (the Windows tray icon), status*.go (connection line for the icon)
 protocol/                   JSON message structs shared by server and agent

@@ -17,6 +17,11 @@ type Config struct {
 	// Path is where this config was read from (never written into the file). The
 	// file manager refuses to hand that file out (secret.go).
 	Path string `json:"-"`
+
+	// RunAs is the list from the `-run-as` flag of `run` (M13, D-73): the app accounts
+	// this agent may be asked to act as. It comes from the service unit, which only root
+	// can edit, and never from this file or the server.
+	RunAs []string `json:"-"`
 }
 
 // LoadConfig reads the file that Enroll wrote.

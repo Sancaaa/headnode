@@ -25,8 +25,11 @@ const serviceName = "headnode-agent"
 // These are variables, not constants, only so a test can point them at a
 // temporary folder and a fake systemctl instead of the real system.
 var (
-	unitDir   = "/etc/systemd/system"
-	isRoot    = func() bool { return os.Geteuid() == 0 }
+	unitDir = "/etc/systemd/system"
+	// The rule install.sh writes for run-as (M13, D-73). The agent never writes it (it is
+	// root's policy), it only removes it when the service is uninstalled.
+	sudoersFile = "/etc/sudoers.d/headnode-agent"
+	isRoot      = func() bool { return os.Geteuid() == 0 }
 	// executable is where this program really is (links followed), so the unit
 	// starts the program itself and not a link that may point somewhere else later.
 	executable = func() (string, error) {
@@ -66,12 +69,16 @@ func unitPath() string {
 // systemd reads itself (no shell), so a path with a space, a quote or a percent
 // sign would be split or expanded: such paths are refused instead of escaped.
 //
+// runAs is the list of app accounts the agent may switch to (M13, D-73). It goes into
+// ExecStart, which only root can change: that is what makes the list the host root's
+// decision and not the server's.
+//
 // runUser is the account the agent runs as, and so the account every terminal
 // and file operation it opens runs as (D-48). "" leaves out the User line (systemd
 // then runs it as root). "root" writes User=root: the same account, but chosen on
 // purpose, which the install script can tell from an older unit that had no such
 // line and so never made a choice.
-func unitFile(exe, config, runUser string) (string, error) {
+func unitFile(exe, config, runUser string, runAs []string) (string, error) {
 	identity := ""
 	if runUser != "" {
 		if !userNameRe.MatchString(runUser) {
@@ -79,6 +86,15 @@ func unitFile(exe, config, runUser string) (string, error) {
 		}
 		// WorkingDirectory=~ is the user's home folder, where a terminal should start.
 		identity = "User=" + runUser + "\nWorkingDirectory=~\n"
+	}
+	// Checked here as well as in the flag parser: these names go into a line systemd
+	// reads, and anything but a plain account name could add a setting of its own.
+	if err := checkRunAsNames(runAs); err != nil {
+		return "", err
+	}
+	runAsFlag := ""
+	if len(runAs) > 0 {
+		runAsFlag = " -run-as " + strings.Join(runAs, ",")
 	}
 	for _, p := range []string{exe, config} {
 		// path, not filepath: a unit holds Linux paths whatever machine this is
@@ -96,7 +112,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-%sExecStart=%s run -config %s
+%sExecStart=%s run -config %s%s
 # The agent dials out, so when the server is away it just tries again. If it ever
 # exits anyway, start it again.
 Restart=always
@@ -104,7 +120,7 @@ RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
-`, identity, exe, config), nil
+`, identity, exe, config, runAsFlag), nil
 }
 
 // installSystemdService installs the agent as a systemd service that starts at
@@ -119,7 +135,7 @@ WantedBy=multi-user.target
 // hand from a root shell. A hardened unit (no new privileges, a read-only
 // system) would break shells and file changes, so the unit is not hardened: the
 // protection is the account.
-func installSystemdService(configPath, runUser string) error {
+func installSystemdService(configPath, runUser string, runAs []string) error {
 	if !isRoot() {
 		return errNotRoot
 	}
@@ -135,7 +151,7 @@ func installSystemdService(configPath, runUser string) error {
 		return fmt.Errorf("find this program: %w", err)
 	}
 
-	unit, err := unitFile(exe, config, runUser)
+	unit, err := unitFile(exe, config, runUser, runAs)
 	if err != nil {
 		return err
 	}
@@ -184,6 +200,11 @@ func uninstallSystemdService() error {
 	systemctl("disable", "--now", serviceName)
 	if err := os.Remove(unitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove %s: %w", unitPath(), err)
+	}
+	// The run-as rule goes with the service: left behind, it would keep letting this
+	// user switch to the app accounts with nothing of ours to explain why (D-73).
+	if err := os.Remove(sudoersFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", sudoersFile, err)
 	}
 	return systemctl("daemon-reload")
 }

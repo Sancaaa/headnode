@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,7 +53,8 @@ type transfer struct {
 	size     int64
 	destPath string
 	mode     string
-	extract  bool // the file is a zip to unpack into destPath (a whole folder is being sent)
+	extract  bool   // the file is a zip to unpack into destPath (a whole folder is being sent)
+	runAs    string // the account the file is saved as on every host, "" = each agent's own (D-73)
 	created  time.Time
 	hosts    []*transferHost
 }
@@ -214,7 +216,8 @@ type transferView struct {
 	FileSize  int64              `json:"file_size"`
 	DestPath  string             `json:"dest_path"`
 	Mode      string             `json:"mode"`
-	Extract   bool               `json:"extract"` // dest_path is a folder the file was unpacked into
+	Extract   bool               `json:"extract"`          // dest_path is a folder the file was unpacked into
+	RunAs     string             `json:"run_as,omitempty"` // saved as this account on each host (D-73)
 	StartedBy string             `json:"started_by"`
 	CreatedAt time.Time          `json:"created_at"`
 	Hosts     []transferHostView `json:"hosts"`
@@ -243,7 +246,7 @@ func (s *Server) hostNames() (map[string]string, error) {
 // newTransferView builds what the API returns for a transfer.
 func newTransferView(tr transfer, hosts []transferHost, names map[string]string) transferView {
 	view := transferView{
-		ID: tr.id, FileName: tr.fileName, FileSize: tr.size, DestPath: tr.destPath, Mode: tr.mode, Extract: tr.extract,
+		ID: tr.id, FileName: tr.fileName, FileSize: tr.size, DestPath: tr.destPath, Mode: tr.mode, Extract: tr.extract, RunAs: tr.runAs,
 		StartedBy: tr.userName, CreatedAt: tr.created.UTC(), Hosts: make([]transferHostView, 0, len(hosts)),
 	}
 	for _, h := range hosts {
@@ -302,6 +305,10 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		DestPath string   `json:"dest_path"`
 		Mode     string   `json:"mode"`
 		Extract  bool     `json:"extract"`
+		// Save the file as this account on every host (M13, D-73): administrators only, and
+		// each host answers for itself, so one that does not list the account fails on its
+		// own and the others go ahead.
+		RunAs string `json:"run_as"`
 	}
 	if !readJSONLimit(w, r, &req, 64<<10) {
 		return
@@ -347,6 +354,22 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Acting as another account is for administrators, on every host asked. Whether a
+	// host offers the account is that host's own answer, below.
+	if req.RunAs != "" {
+		for _, id := range agentIDs {
+			allowed, err := s.can(u, id, actionRunAs)
+			if err != nil {
+				internalError(w, "check permission", err)
+				return
+			}
+			if !allowed {
+				writeError(w, http.StatusForbidden, "only administrators may run as another account")
+				return
+			}
+		}
+	}
+
 	// The file must be one this user may send: their own upload, or any upload
 	// for an admin. Anyone else gets "not found", like a hidden host.
 	var file struct {
@@ -378,7 +401,7 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	tr := &transfer{
 		id: "t_" + idSuffix, userID: u.ID, userName: u.Username, fileID: req.FileID,
-		fileName: file.name, size: file.size, destPath: req.DestPath, mode: mode, extract: req.Extract, created: time.Now(),
+		fileName: file.name, size: file.size, destPath: req.DestPath, mode: mode, extract: req.Extract, runAs: req.RunAs, created: time.Now(),
 	}
 	for _, id := range agentIDs {
 		tr.hosts = append(tr.hosts, &transferHost{agentID: id, status: transferPending})
@@ -388,8 +411,8 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 	if req.Extract {
 		unpack = " unpack=yes"
 	}
-	s.audit(u.ID, "", "transfer_start", fmt.Sprintf("file=%s sha256=%.12s dest=%s hosts=%d%s",
-		auditText(file.name), file.sha256, auditText(req.DestPath), len(agentIDs), unpack))
+	s.audit(u.ID, "", "transfer_start", fmt.Sprintf("file=%s sha256=%.12s dest=%s hosts=%d%s%s",
+		auditText(file.name), file.sha256, auditText(req.DestPath), len(agentIDs), unpack, runAsDetail(req.RunAs)))
 	slog.Info("transfer started", "transfer", tr.id, "file", file.name, "size", file.size,
 		"dest", req.DestPath, "hosts", len(agentIDs), "user", u.Username)
 
@@ -400,7 +423,18 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		SHA256: file.sha256, Size: file.size, Extract: req.Extract,
 	}
 	for _, id := range agentIDs {
-		err := s.agents.send(id, protocol.TypeFetch, command)
+		// The account is sent only to a host that listed it in its hello (D-73): an older
+		// agent would ignore it and save the file as its own account. A host that does
+		// not list it fails on its own, with the reason, and the others go ahead.
+		hostCommand := command
+		if req.RunAs != "" {
+			if reason := s.runAsRefusal(id, req.RunAs); reason != "" {
+				s.transfers.finish(tr.id, id, false, reason)
+				continue
+			}
+			hostCommand.RunAs = req.RunAs
+		}
+		err := s.agents.send(id, protocol.TypeFetch, hostCommand)
 		if err == nil {
 			continue
 		}
@@ -420,6 +454,22 @@ func (s *Server) handleCreateTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, view)
+}
+
+// runAsRefusal says why a host cannot save a file as the account, or "" when it can (or
+// when it is offline, which the send itself reports as "host offline" like any transfer).
+func (s *Server) runAsRefusal(hostID, runAs string) string {
+	osName, exists, err := s.hostOS(hostID)
+	if err != nil || !exists {
+		return "could not look up the host"
+	}
+	if osName != "linux" {
+		return "running as another account is only supported on Linux hosts"
+	}
+	if online, _ := s.agents.status(hostID); online && !s.agents.offersRunAs(hostID, runAs) {
+		return "this host does not offer the account " + strconv.Quote(runAs)
+	}
+	return ""
 }
 
 // handleGetTransfer is GET /api/transfers/{id}: how each host is doing. Only the
@@ -457,6 +507,7 @@ func (s *Server) finishTransfer(agentID string, res protocol.FetchResult) {
 	if !res.OK {
 		detail = fmt.Sprintf("file=%s dest=%s failed: %s", auditText(tr.fileName), auditText(tr.destPath), message)
 	}
+	detail += runAsDetail(tr.runAs)
 	// Recorded under the user who started the transfer, on the host it ran on.
 	s.audit(tr.userID, agentID, "transfer_result", detail)
 }

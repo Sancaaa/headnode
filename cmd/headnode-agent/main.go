@@ -15,12 +15,16 @@ import (
 
 const usage = `usage:
   headnode-agent enroll -server URL -token TOKEN [-config agent.json]
-  headnode-agent run [-config agent.json]
-  headnode-agent service install [-config FILE] [-user NAME]
+  headnode-agent run [-config agent.json] [-run-as NAME,NAME]
+  headnode-agent service install [-config FILE] [-user NAME] [-run-as NAME,NAME]
                                                   start at boot: a systemd service on Linux (needs root),
                                                   a Windows service on Windows (needs Administrator).
                                                   -user: the Linux account the agent runs as (terminals and
-                                                  files are that user's); without it, root
+                                                  files are that user's); without it, root.
+                                                  -run-as: app accounts an administrator may open a terminal
+                                                  as (needs the sudo rule install.sh writes)
+  headnode-agent helper ping|shell                (Linux) used by the agent itself through sudo, to act as an
+                                                  app account for one session. Not for typing by hand
   headnode-agent service uninstall                remove that service
   headnode-agent service allow -sid SID           (Windows, Administrator) let that user switch the service and
                                                   TightVNC's on and off without administrator rights
@@ -54,6 +58,13 @@ func main() {
 		iconCommand(os.Args[2:])
 	case "update":
 		updateCommand(os.Args[2:])
+	case "helper":
+		// Run by the agent through sudo (D-73), never by hand. Errors go to stderr, which
+		// the agent reads for its probe.
+		if err := agent.RunHelper(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "helper:", err)
+			os.Exit(1)
+		}
 	case "version":
 		// Printed alone, because `update` runs the program it just downloaded with this
 		// and reads the answer (D-67).
@@ -92,6 +103,7 @@ func serviceCommand(args []string) {
 	fs := flag.NewFlagSet("service "+args[0], flag.ExitOnError)
 	config := fs.String("config", agent.DefaultConfigPath(), "credentials file written by enroll")
 	runUser := fs.String("user", "", "(install, Linux) the account the agent runs as: terminals and files are that user's. Default: root")
+	runAsList := fs.String("run-as", "", "(install, Linux) app accounts the agent may act as, separated by commas")
 	sid := fs.String("sid", "", "(allow, Windows) the security identifier of the user who may switch the service")
 	fs.Parse(args[1:])
 
@@ -106,7 +118,11 @@ func serviceCommand(args []string) {
 		}
 		fmt.Println("that user may now turn headnode (and TightVNC) on and off without administrator rights.")
 	case "install":
-		if err := agent.InstallService(*config, *runUser); err != nil {
+		runAs, err := agent.ParseRunAs(*runAsList)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := agent.InstallService(*config, *runUser, runAs); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Println("headnode-agent is installed as a service and running.", agent.LogHint())
@@ -165,10 +181,14 @@ func iconCommand(args []string) {
 func runCommand(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	config := fs.String("config", "agent.json", "credentials file written by enroll")
+	runAsList := fs.String("run-as", "", "(Linux) app accounts an administrator may act as, separated by commas; the service unit sets it")
 	fs.Parse(args)
 
 	cfg, err := agent.LoadConfig(*config)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg.RunAs, err = agent.ParseRunAs(*runAsList); err != nil {
 		log.Fatal(err)
 	}
 

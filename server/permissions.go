@@ -14,6 +14,10 @@ const (
 	actionShell      action = "shell"       // terminal and tunnels (M3, M5)
 	actionFilesRead  action = "files_read"  // browse and download (M4)
 	actionFilesWrite action = "files_write" // change files and send files (M4)
+	// actionRunAs is acting as another account on the host (M13, D-73). No role has it,
+	// so can() answers true for a global admin and false for everybody else: it is not
+	// in rolePermissions on purpose, and a test keeps it that way.
+	actionRunAs action = "run_as"
 )
 
 // The two roles a user can have in a group.

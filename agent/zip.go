@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,8 +13,6 @@ import (
 	"strings"
 
 	"github.com/coder/websocket"
-
-	"headnode/protocol"
 )
 
 var errTooManyEntries = fmt.Errorf("the folder has more than %d entries, which is too many to zip", walkLimit)
@@ -25,42 +22,12 @@ var errTooManyEntries = fmt.Errorf("the folder has more than %d entries, which i
 // bigger than the problem.
 const maxSkippedListed = 200
 
-// runZipDownload sends a folder as a zip archive, built while it is sent: the
-// archive is never on the host's disk, and the agent holds one chunk of it at a
-// time, so zipping a large folder does not need space or memory. It is the same
-// `download` session as a single file (protocol.md §4), with an unknown size
-// (-1) in the header, because the size of an archive is not known until it ends.
-func runZipDownload(ctx context.Context, conn *websocket.Conn, root string) error {
-	// We only write on this connection. CloseRead cancels ctx when it ends, so a
-	// browser that cancelled the download stops the zipping at once.
-	ctx = conn.CloseRead(ctx)
-
-	header, err := json.Marshal(protocol.DownloadHeader{Name: zipName(root), Size: -1})
-	if err != nil {
-		return err
-	}
-	if err := conn.Write(ctx, websocket.MessageText, header); err != nil {
-		return nil
-	}
-
-	out := &frameWriter{ctx: ctx, conn: conn}
-	err = writeZip(ctx, out, root)
-	switch {
-	case err == nil:
-		conn.Close(websocket.StatusNormalClosure, "")
-		return nil
-	case out.failed || ctx.Err() != nil:
-		return nil // the other side is gone: nothing more to do
-	default:
-		// Say it plainly: a normal close would make a cut-off archive look complete.
-		conn.Close(websocket.StatusInternalError, closeReason("zip error: "+describe(err)))
-		return err
-	}
-}
-
-// frameWriter turns what the zip writer writes into binary frames. failed says
-// that a frame could not be sent, which means the browser is gone (not a problem
-// with the folder).
+// frameWriter turns what a download writes (a file or the zip of a folder) into binary
+// frames. failed says that a frame could not be sent, which means the browser is gone
+// (not a problem with the file or folder). A folder's archive is built while it is sent,
+// so it is never on the host's disk and the agent holds one chunk of it at a time. It is
+// the same `download` session as a single file (protocol.md §4), with an unknown size (-1)
+// in the header, because the size of an archive is not known until it ends.
 type frameWriter struct {
 	ctx    context.Context
 	conn   *websocket.Conn

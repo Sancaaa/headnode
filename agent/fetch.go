@@ -67,25 +67,35 @@ func runFetch(ctx context.Context, cfg Config, conn *websocket.Conn, cmd protoco
 	}
 }
 
+// checkFetch is what the agent insists on before it fetches anything: an absolute
+// destination, a mode with no setuid, setgid or sticky bit, and a checksum it can compare
+// with. The server checked as well, and the agent checks again because it trusts no one.
+func checkFetch(cmd protocol.Fetch) (dest string, mode os.FileMode, err error) {
+	dest, err = absPath(cmd.DestPath)
+	if err != nil {
+		return "", 0, err
+	}
+	mode, err = parseMode(cmd.Mode)
+	if err != nil {
+		return "", 0, err
+	}
+	if len(cmd.SHA256) != sha256.Size*2 {
+		return "", 0, errors.New("the server sent no usable checksum")
+	}
+	return dest, mode, nil
+}
+
 // fetchFile downloads the file and puts it at cmd.DestPath so that the path
 // either holds the complete, verified file or is left exactly as it was.
 //
-// The file is written to a ".part" file first. Only when every byte has arrived
-// and the checksum matches does it get its final mode and get renamed over the
-// destination. A rename is atomic, so nobody ever sees a half-written file at
-// the destination, and a program that is running right now can be replaced
-// (writing into a running binary fails with "text file busy").
+// The download itself (with the agent's credentials) is here. Writing the file is
+// saveVerified, which is also what runs as another account when cmd.RunAs is set
+// (D-73): the agent's own account is the only one that holds the credentials, so it
+// downloads and hands the bytes over, and the other account only ever writes.
 func fetchFile(ctx context.Context, cfg Config, cmd protocol.Fetch) error {
-	dest, err := absPath(cmd.DestPath)
+	dest, mode, err := checkFetch(cmd)
 	if err != nil {
 		return err
-	}
-	mode, err := parseMode(cmd.Mode)
-	if err != nil {
-		return err
-	}
-	if len(cmd.SHA256) != sha256.Size*2 {
-		return errors.New("the server sent no usable checksum")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -104,7 +114,20 @@ func fetchFile(ctx context.Context, cfg Config, cmd protocol.Fetch) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the server answered HTTP %d", resp.StatusCode)
 	}
+	if cmd.RunAs != "" {
+		return saveAsAccount(resp.Body, cmd)
+	}
+	return saveVerified(resp.Body, dest, mode, cmd)
+}
 
+// saveVerified reads the file from body and puts it at dest, only if it is whole.
+//
+// The file is written to a ".part" file first. Only when every byte has arrived
+// and the checksum matches does it get its final mode and get renamed over the
+// destination. A rename is atomic, so nobody ever sees a half-written file at
+// the destination, and a program that is running right now can be replaced
+// (writing into a running binary fails with "text file busy").
+func saveVerified(body io.Reader, dest string, mode os.FileMode, cmd protocol.Fetch) error {
 	// A temporary file next to the destination (same folder, so the final rename
 	// stays on one filesystem and is atomic), named "<name>.<random>.part".
 	// The random part means two attempts at the same path never share a file:
@@ -132,7 +155,7 @@ func fetchFile(ctx context.Context, cfg Config, cmd protocol.Fetch) error {
 	}()
 
 	hasher := sha256.New()
-	written, err := io.Copy(io.MultiWriter(file, hasher), resp.Body)
+	written, err := io.Copy(io.MultiWriter(file, hasher), body)
 	if err != nil {
 		return fmt.Errorf("download: %w", err)
 	}

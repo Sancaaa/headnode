@@ -58,6 +58,18 @@ The host shows up within seconds. The same token works for other hosts for 24 ho
 
 The agent runs as **the user who typed `sudo`**, not as root: a terminal opened from the dashboard is that user's shell, and the file manager sees what that user may see. To use another account, add `--user NAME` after the token (`--user root` if you really want root). Logged in as root with no `--user`, it runs as root.
 
+### Run as an app account (optional, administrators only)
+
+If the apps on a host run under their own accounts (`app1`, `app2`), an administrator can open the terminal, the file manager, downloads and file sends **as** one of them (**Run as** on those pages), so files made from the dashboard belong to the app. Root on that host decides which accounts, when installing:
+
+```sh
+curl -fsSL https://headnode.example.com/install.sh | sudo sh -s -- --user hn-agent --run-as app1,app2
+```
+
+This writes `/etc/sudoers.d/headnode-agent`, which lets the agent's account run **its own program** (in `helper` mode) as those accounts and nothing else, and lists them on the service. It refuses root, the agent's own account and any account in the `sudo`, `wheel` or `admin` group; an account in `docker` is allowed with a warning (it is root by another road). Run the command again without `--run-as` to update and keep the accounts; with `--run-as none` to turn it off (the sudoers file is removed). `headnode-agent service uninstall` removes the file too. Every switch is a line in the host's auth log (`/var/log/auth.log` or `journalctl _COMM=sudo`) and `run_as=NAME` in the dashboard's audit log. `sudo` and `visudo` must be installed.
+
+**Use a dedicated agent account on such hosts** (`--user hn-agent`: no password, no SSH key, nobody logs in as it). The sudoers rule belongs to the *account*, not to the program, so whoever controls the agent's account can act as the listed accounts too, not only the agent: with your own login as the agent's account, anyone who gets into your login gets the apps as well. The agent also turns run-as off, and says so in its log, unless `/usr/local/bin/headnode-agent` and its folder belong to root and nobody else can write to them. The helper processes it starts stay in the service's cgroup, so restarting the service (`sudo systemctl restart headnode-agent`) ends any terminal or transfer running as an app account.
+
 ## Updating
 
 ```sh

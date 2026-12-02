@@ -4,7 +4,7 @@ Each milestone is a **vertical slice**: it ends with a demo that runs end to end
 
 Feature codes (`A1`, `B2`, …) refer to the MeshCentral feature list chosen at the start of the project.
 
-**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. What may come next is in "After the MVP" at the end.
+**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73) is the active milestone**, started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests. What may come next is in "After the MVP" at the end.
 
 ---
 
@@ -175,6 +175,38 @@ The idea: the agent talks to the host's Docker Engine on its socket and shows co
 **Done when:** on a VM with Docker and a Compose stack, the Docker tab lists the stack, its containers and the image revision each runs; the logs of a container show; "down and up again" keeps a named volume's data; stopping and starting a container works; removing a running container shows Docker's refusal, and removing it after a stop works; removing an image that a container uses shows Docker's refusal; each of these, refusals included, is in the audit log; a viewer cannot open the tab; a host without Docker has no tab.
 
 Not in M12: redeploying a container with another image tag, rollback to the previous container, forced removes, building or pulling images, editing compose files, an interactive `docker exec` (the Shell tab does that), Swarm, Docker on Windows or macOS.
+
+## M13 — Run as an app account (D-73)
+The idea: apps are deployed under their own accounts (`app1`, `app2`), and the agent's account cannot reach them. An **admin** picks **Run as** on the Shell tab, the file manager, a download or a file send, and the agent switches to that account for that one session through `sudo` and its own `helper` mode. The agent stays non-root (D-48). Root on the host decides which accounts are possible; the dashboard can only choose among them. Build it in the three parts below, in order: each part is usable on its own.
+
+**Part 1: foundation and Shell**
+- [x] `install.sh --run-as app1,app2` (and `--run-as none`): validates each name (exists; not uid 0; not the agent's account; not in `sudo`/`wheel`/`admin`; warns for `docker`), writes `/etc/sudoers.d/headnode-agent` (`root:root 0440`, `visudo -cf` before it is moved in), prints "<agent user> can act as: …"; an update without the flag keeps the unit's list; fails clearly when `sudo` is missing
+- [x] `headnode-agent service install -run-as …` writes `-run-as` into `ExecStart`; `run -run-as …` reads it; `service uninstall` removes the sudoers file
+- [x] At start the agent checks that its program and the program's folder are root-owned and not group/other-writable (else run-as is off, and the log says why), then probes each account with `sudo -n -u NAME -- <exe> helper ping`; uid 0 is refused whatever the list says
+- [x] `hello` gains `user` and `run_as` (the accounts that passed); `shell` params gain `run_as`; `docs/protocol.md` updated
+- [x] `helper ping` and `helper shell`: environment from the account (`HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `XDG_RUNTIME_DIR` when `/run/user/UID` exists), starts in home (or `/`), execs the login shell; `nologin`/`false` gets `/bin/bash` and a one-line notice
+- [x] The agent refuses a `run_as` that is not in its own `-run-as` list; the PTY runs `sudo -n -u NAME -- <exe> helper shell`, arguments separate
+- [x] Server: `actionRunAs` (granted by no role: admins only) is the `need` of every run-as session; `run_as` is accepted only if the host's current `hello` lists it; audit `run_as=NAME` on `session_open` and `session_close`
+- [x] Hosts API sends `user` and `run_as` to admins only; **Run as** dropdown on the Shell tab (default: the agent's own account), shown only to admins and only when the host lists accounts; the terminal tab says `NAME@host`
+
+**Part 2: file manager**
+- [x] `files` params gain `run_as`; `helper files [-readonly]` serves newline-delimited `FileRequest`/`FileResponse` on stdin/stdout with the same `doFileOp`
+- [x] The agent relays the session to the helper: refuses changes itself when the session is read-only, bounds each answer line (8 MB), checks the id, and makes the `file_change` reports itself from the request and the answer; audit lines carry `run_as`
+- [x] **Run as** dropdown in the file manager header, and a badge showing which account is browsing
+
+**Part 3: download and file send**
+- [x] `download` params gain `run_as`: `helper download PATH` writes the header and bytes (a folder as zip) to stdout, the agent relays them; the writers are split from the WebSocket into an `io.Writer`
+- [x] `fetch` gains `run_as`: the agent downloads with its credentials and pipes the body into `helper put …`, which does the `.part` file, the SHA-256 and size check and the rename (or the unzip) as that account, so the files belong to it
+- [x] Transfers to several hosts check the account on each host and refuse a host that does not list it, with a clear message; audit lines carry `run_as`
+- [x] **Run as** choice in the upload and transfer dialogs
+
+**Docs and release**
+- [x] `docs/architecture.md` §6 (permissions table) and §7 (what run-as means), README security model, `docs/deploy.md`: the dedicated agent account is the recommended setup for hosts that use run-as
+- [x] The agent is 0.13.0, so the Hosts page offers the update (M10)
+
+**Done when:** on a VM with an agent running as a dedicated account and installed with `--run-as app1`: an admin opens a Shell as `app1`, `whoami` says `app1`, and a `nologin` account gets bash with the notice; the file manager as `app1` lists `/home/app1` (or the app folder), edits a file, and the file still belongs to `app1`; a file and a folder sent as `app1` belong to `app1`; a download as `app1` of a file only `app1` can read works; each of these is in the audit log with `run_as=app1`, and `/var/log/auth.log` (or the journal) shows the `sudo` lines; an operator and a viewer see no Run as and get 403 from the API; a `run_as` the host does not list (`root`, `app2`) is refused by the server and, sent by hand, by the agent; removing admin from a user ends their run-as session; an agent older than 0.13.0 is never sent a `run_as`; `--run-as none` removes the sudoers file and the dropdown.
+
+Not in M13: Windows, `doas`, run-as for tunnels, VNC or the Docker tab, letting group operators use it, per-account permissions, choosing accounts from the dashboard (the list belongs to root on the host).
 
 ---
 

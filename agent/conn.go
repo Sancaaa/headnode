@@ -30,8 +30,11 @@ import (
 // that can be pressed only when an update exists (D-68), and 0.12.0 the `docker`
 // session and the `docker` flag in the heartbeat (D-70): an older
 // agent ignores the command, stays silent or answers "unknown operation", so the
-// version is how a person can tell whether a host is up to date.
-const Version = "0.12.0"
+// version is how a person can tell whether a host is up to date, and 0.13.0 "run as"
+// an app account and the `helper` mode behind it (D-73): an older agent would ignore
+// `run_as` and open the session as its own account, which is why the server only sends
+// it to a host whose hello lists the account.
+const Version = "0.13.0"
 
 const (
 	heartbeatInterval = 20 * time.Second
@@ -61,6 +64,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// Before the first connection, so before any file session can start (D-62).
 	secretFile = cfg.Path
+	setupRunAs(cfg.RunAs) // once: the unit's list, checked and probed, before the first hello (D-73)
 	startLatestWatcher(ctx, cfg) // Windows: the newest version, for the tray icon's Update item (D-68)
 
 	attempt := 0
@@ -140,6 +144,9 @@ func connect(ctx context.Context, cfg Config) (*websocket.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read host info: %w", err)
 	}
+	// Who the agent is, and which accounts it can act as: only the ones that passed
+	// every check, so the server never offers one the agent would refuse (D-73).
+	hello.User, hello.RunAs, hello.RunAsDocker = runAsHello()
 
 	url := wsURL(cfg.Server, "/agent/connect")
 
