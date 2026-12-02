@@ -183,15 +183,25 @@ func AddRunAs(names []string, out io.Writer) error {
 		return fmt.Errorf("cannot read the account of %q", unit.user)
 	}
 
+	// An account that may use sudo is only allowed when the agent's own account may too (D-76).
+	agentAdmin := false
+	if groups, err := userGroupNames(agent); err == nil {
+		agentAdmin = inRootGroup(groups)
+	}
+
 	list := slices.Clone(unit.runAs)
 	for _, name := range names {
 		if slices.Contains(list, name) {
 			fmt.Fprintf(out, "%s is already in the list.\n", name)
 			continue
 		}
-		inDocker, err := checkRunAsAccountFor(name, agentUID)
+		inDocker, isAdmin, err := checkRunAsAccountFor(name, agentUID, agentAdmin)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		if isAdmin {
+			fmt.Fprintf(out, "WARNING: %s may use sudo. It is allowed because %s may too, so this adds no power for whoever controls the agent; "+
+				"sudo as %s still asks for %s's own password.\n", name, unit.user, name, name)
 		}
 		if inDocker {
 			fmt.Fprintf(out, "WARNING: %s is in the docker group, which is root on this machine by another road.\n", name)

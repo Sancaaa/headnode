@@ -81,6 +81,7 @@ var (
 	checkOwnedByRoot = rootOwnedAndPrivate
 	userGroupNames   = groupNamesOf
 	probeAccount     = probeWithSudo
+	agentName        = agentUser // the name of the account this agent runs as
 )
 
 // setupRunAs decides which of the requested accounts can really be used, once, when the
@@ -117,10 +118,13 @@ func setupRunAs(requested []string) {
 
 	var accounts, docker []string
 	for _, name := range requested {
-		inDocker, err := checkRunAsAccount(name)
+		inDocker, isAdmin, err := checkRunAsAccount(name)
 		if err != nil {
 			slog.Warn("run-as account refused", "account", name, "why", err)
 			continue
+		}
+		if isAdmin {
+			slog.Warn("run-as account may use sudo, allowed because the agent's own account may too (D-76)", "account", name)
 		}
 		if err := probeAccount(sudo, exe, name); err != nil {
 			slog.Warn("run-as account is not usable: no sudo rule for it?", "account", name, "why", err)
@@ -143,45 +147,71 @@ func setRunAsState(accounts, docker []string, sudo, exe string) {
 }
 
 // checkRunAsAccount is the agent's own look at an account, when it starts: see
-// checkRunAsAccountFor, with the agent's own uid being that of this process.
-func checkRunAsAccount(name string) (inDocker bool, err error) {
-	return checkRunAsAccountFor(name, ownUID())
+// checkRunAsAccountFor, with the agent's own account being the one this process runs as.
+func checkRunAsAccount(name string) (inDocker, isAdmin bool, err error) {
+	agentAdmin := false
+	if me, lookErr := lookupUser(agentName()); lookErr == nil {
+		if groups, groupErr := userGroupNames(me); groupErr == nil {
+			agentAdmin = inRootGroup(groups)
+		}
+	}
+	return checkRunAsAccountFor(name, ownUID(), agentAdmin)
+}
+
+// inRootGroup says whether any of the groups makes an account root by another road: the
+// accounts that may use sudo.
+func inRootGroup(groups []string) bool {
+	for _, g := range groups {
+		switch g {
+		case "sudo", "wheel", "admin":
+			return true
+		}
+	}
+	return false
 }
 
 // checkRunAsAccountFor is the look at an account that both the agent (when it starts) and
-// `headnode add` (before it writes anything) take: root (uid 0, whatever it is called), the
-// agent's own account (agentUID) and the groups that are root by another road are refused.
-// docker is not refused, it is reported. agentUID is a parameter because `headnode add`
-// runs as root, and the agent's account is the one named in its service unit.
-func checkRunAsAccountFor(name string, agentUID int) (inDocker bool, err error) {
+// `headnode add` (before it writes anything) take: root (uid 0, whatever it is called) and
+// the agent's own account (agentUID) are refused, and so is an account that may use sudo, with
+// one exception: when the agent's own account may use sudo too (agentAdmin), allowing it
+// gives nothing away, because whoever controls the agent's account is already as good as
+// root, so the account is allowed and isAdmin says so, to be shown as a warning (D-76). It
+// still asks its own password for sudo. docker is not refused, it is reported (inDocker).
+// agentUID and agentAdmin are parameters because `headnode add` runs as root, and the
+// agent's account is the one named in its service unit.
+func checkRunAsAccountFor(name string, agentUID int, agentAdmin bool) (inDocker, isAdmin bool, err error) {
 	account, err := lookupUser(name)
 	if err != nil {
-		return false, errors.New("the account does not exist")
+		return false, false, errors.New("the account does not exist")
 	}
 	uid, err := strconv.Atoi(account.Uid)
 	if err != nil {
-		return false, errors.New("cannot read the account's uid")
+		return false, false, errors.New("cannot read the account's uid")
 	}
 	if uid == 0 {
-		return false, errors.New("uid 0 is root")
+		return false, false, errors.New("uid 0 is root")
 	}
 	if uid == agentUID {
-		return false, errors.New("that is the agent's own account")
+		return false, false, errors.New("that is the agent's own account")
 	}
 	groups, err := userGroupNames(account)
 	if err != nil {
 		// Not knowing is not a reason to allow it.
-		return false, fmt.Errorf("read the account's groups: %w", err)
+		return false, false, fmt.Errorf("read the account's groups: %w", err)
 	}
 	for _, g := range groups {
 		switch g {
 		case "sudo", "wheel", "admin":
-			return false, fmt.Errorf("the account is in the %q group, which is root by another road", g)
+			if !agentAdmin {
+				return false, false, fmt.Errorf("the account is in the %q group, which is root by another road, "+
+					"and the agent's own account is not: allowing it would give whoever controls the agent root", g)
+			}
+			isAdmin = true
 		case "docker":
 			inDocker = true
 		}
 	}
-	return inDocker, nil
+	return inDocker, isAdmin, nil
 }
 
 // groupNamesOf lists the names of the groups an account is in.

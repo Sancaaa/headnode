@@ -39,8 +39,11 @@ import (
 // a new number here, or the dashboard says "up to date" and `sudo headnode update`
 // changes nothing (D-66, D-67). 0.13.2 runs a docker session as an app account too (D-75),
 // which 0.13.1 ignores and would open as its own account. 0.13.3 tells a compose file that is
-// there but not readable from one that is gone (`unreadable_files`).
-const Version = "0.13.3"
+// there but not readable from one that is gone (`unreadable_files`). 0.13.4 lets a sudo
+// account be added when the agent's own account may use sudo too (D-76), in `headnode add` and
+// when the agent starts: without the new number the dashboard says "up to date" and a host
+// keeps refusing it.
+const Version = "0.13.4"
 
 const (
 	heartbeatInterval = 20 * time.Second

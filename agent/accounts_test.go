@@ -172,6 +172,37 @@ func TestAddRefusesWhatIsNotSafeAndChangesNothing(t *testing.T) {
 	}
 }
 
+// D-76: an account that may use sudo is refused, unless the agent's own account may use sudo
+// too, when allowing it gives nothing away. Root and the agent itself stay refused.
+func TestAddAllowsASudoAccountWhenTheAgentMayUseSudoToo(t *testing.T) {
+	fakeAccounts(t)
+	inner := userGroupNames
+	userGroupNames = func(u *user.User) ([]string, error) {
+		if u.Username == "alice" { // the agent's account
+			return []string{"alice", "sudo"}, nil
+		}
+		return inner(u)
+	}
+
+	var out bytes.Buffer
+	if err := AddRunAs([]string{"dev"}, &out); err != nil { // dev is in the sudo group
+		t.Fatalf("add a sudo account as a sudo agent: %v", err)
+	}
+	if !strings.Contains(out.String(), "WARNING") || !strings.Contains(out.String(), "may use sudo") ||
+		!strings.Contains(out.String(), "own password") {
+		t.Errorf("no warning that says the password is still asked: %q", out.String())
+	}
+	if !strings.Contains(unitText(t), " -run-as dev\n") {
+		t.Errorf("the account was not added:\n%s", unitText(t))
+	}
+
+	for _, bad := range []string{"toor", "alice"} {
+		if err := AddRunAs([]string{bad}, &bytes.Buffer{}); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
 func TestAddWarnsAboutTheDockerGroupButAddsTheAccount(t *testing.T) {
 	fakeAccounts(t)
 	var out bytes.Buffer

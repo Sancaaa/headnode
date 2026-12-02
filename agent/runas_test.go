@@ -93,6 +93,34 @@ func TestSetupRunAsKeepsOnlyTheAccountsThatPassEveryCheck(t *testing.T) {
 	}
 }
 
+// D-76: the agent starts by the same rule `headnode add` used: a sudo account is allowed only
+// when the agent's own account may use sudo, and root and the agent itself never are.
+func TestSetupRunAsAllowsASudoAccountOnlyWhenTheAgentMayUseSudoToo(t *testing.T) {
+	fakeRunAsSystem(t)
+	oldName, oldGroups := agentName, userGroupNames
+	t.Cleanup(func() { agentName, userGroupNames = oldName, oldGroups })
+	agentName = func() string { return "hn" }
+	agentGroups := []string{"hn"}
+	inner := userGroupNames // the fake of fakeRunAsSystem: dev is in sudo
+	userGroupNames = func(u *user.User) ([]string, error) {
+		if u.Username == "hn" {
+			return agentGroups, nil
+		}
+		return inner(u)
+	}
+
+	setupRunAs([]string{"app1", "dev"}) // the agent may not use sudo
+	if _, accounts, _ := runAsHello(); strings.Join(accounts, ",") != "app1" {
+		t.Errorf("accounts = %v, want only app1 while the agent may not use sudo", accounts)
+	}
+
+	agentGroups = []string{"hn", "sudo"}
+	setupRunAs([]string{"app1", "dev", "toor", "hn"})
+	if _, accounts, _ := runAsHello(); strings.Join(accounts, ",") != "app1,dev" {
+		t.Errorf("accounts = %v, want app1 and dev (toor is uid 0 and hn is the agent)", accounts)
+	}
+}
+
 // D-73 R4: the program, and the folder it is in, must belong to root.
 func TestSetupRunAsIsOffUnlessTheProgramAndItsFolderAreRootsAndPrivate(t *testing.T) {
 	fake := fakeRunAsSystem(t)
