@@ -3206,6 +3206,10 @@ function mountDocker(host, box) {
         stack.working_dir ? h('div', { class: 'sub mono' }, stack.working_dir) : null,
         stack.missing_files && stack.missing_files.length > 0
           ? h('div', { class: 'danger-text' }, 'Compose file missing: ' + stack.missing_files[0])
+          : null,
+        // There, but not for this account: the one that owns it is in the drop-down at the top right (D-75).
+        stack.unreadable_files && stack.unreadable_files.length > 0
+          ? h('div', { class: 'danger-text' }, 'Compose file not readable by this account: ' + stack.unreadable_files[0])
           : null),
       h('td', { class: 'sub' }, '—'),
       h('td', { class: 'sub' }, '—'),

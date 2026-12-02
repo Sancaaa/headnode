@@ -398,7 +398,8 @@ const KindDocker = "docker"
 // another account (M13, D-75): `docker compose` then reads the stack's files as the
 // account that owns them, which is the point, and the account needs the right to use
 // Docker itself. "" is the agent's own account, as before. An agent older than 0.13.2
-// ignores the field, which is why the server only sends it to a host that listed the account.
+// ignores the field, which is why the server refuses it for such an agent even when it
+// lists accounts (it does from 0.13.0): the session would open as its own account.
 type DockerParams struct {
 	RunAs string `json:"run_as,omitempty"`
 }
@@ -538,6 +539,10 @@ type DockerStack struct {
 	WorkingDir   string   `json:"working_dir"`
 	ConfigFiles  []string `json:"config_files"`
 	MissingFiles []string `json:"missing_files"` // config files that no longer exist on the host
+	// UnreadableFiles are config files that exist but that the account the session runs as may
+	// not open (D-75): the files of another account, which the drop-down at the top right of
+	// the page can be used to reach. Absent from an agent older than 0.13.3.
+	UnreadableFiles []string `json:"unreadable_files,omitempty"`
 	Services     []string `json:"services"`
 	Containers   []string `json:"containers"`
 	Running      int      `json:"running"`

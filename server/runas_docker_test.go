@@ -55,6 +55,40 @@ func TestOpenDockerSessionRunAs(t *testing.T) {
 	}
 }
 
+// An agent that lists accounts (0.13.0 and later) but is older than 0.13.2 would ignore
+// run_as in a docker session and open it as its own account, with no sign of it: that was
+// a person seeing a compose file as missing. The server refuses instead, and says to update.
+func TestDockerRunAsIsRefusedForAnAgentTooOldForIt(t *testing.T) {
+	w := newPermWorld(t)
+	web := w.hosts["web-01"]
+	old := runAsHelloOf("app1")
+	old.AgentVersion = "0.13.1"
+	control := connectAgentAs(t, w, "web-01", old)
+
+	code, _ := openSession(t, w.clients["root"], w.srv, web, dockerAs("app1"))
+	if code != http.StatusBadRequest {
+		t.Fatalf("docker as app1 on a 0.13.1 agent: status = %d, want 400", code)
+	}
+	// What that agent does understand is still allowed: a terminal as app1.
+	if code, _ := openSession(t, w.clients["root"], w.srv, web, shellAs("app1")); code != http.StatusCreated {
+		t.Errorf("a terminal as app1 on a 0.13.1 agent: status = %d, want 201", code)
+	}
+	if open := readOpen(t, control); open.Kind != "shell" {
+		t.Errorf("the agent was sent a %s session first, want only the shell", open.Kind)
+	}
+
+	// The same host once it runs 0.13.2: allowed.
+	current := runAsHelloOf("app1")
+	current.AgentVersion = "0.13.2"
+	control = connectAgentAs(t, w, "web-01", current)
+	if code, _ := openSession(t, w.clients["root"], w.srv, web, dockerAs("app1")); code != http.StatusCreated {
+		t.Errorf("docker as app1 on a 0.13.2 agent: status = %d, want 201", code)
+	}
+	if open := readOpen(t, control); open.Kind != "docker" {
+		t.Errorf("the agent was sent %s", open.Kind)
+	}
+}
+
 // The audit line of a change made through a docker session as another account says so,
 // and gets the account from the session record.
 func TestDockerChangeAuditCarriesRunAs(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -62,8 +63,12 @@ func stacksFromContainers(list []engineContainer) []protocol.DockerStack {
 		sort.Strings(stack.Containers)
 		for _, file := range stack.ConfigFiles {
 			// A compose file that was moved or deleted is shown, not hidden: Compose
-			// cannot act on the stack without it.
-			if _, err := os.Stat(file); err != nil {
+			// cannot act on the stack without it. One that is there but that this account
+			// may not open is not "missing": it is the file of another account (D-75), and
+			// saying it is gone would send the person looking for a file that is where it was.
+			if _, err := os.Stat(file); errors.Is(err, fs.ErrPermission) {
+				stack.UnreadableFiles = append(stack.UnreadableFiles, file)
+			} else if err != nil {
 				stack.MissingFiles = append(stack.MissingFiles, file)
 			}
 		}
@@ -141,6 +146,10 @@ func composePlan(stack protocol.DockerStack, action string, volumes bool) ([][]s
 func checkStackFiles(stack protocol.DockerStack) error {
 	if len(stack.ConfigFiles) == 0 {
 		return fmt.Errorf("the containers of %q do not say which compose file made them, so Docker Compose cannot act on the stack from here", stack.Project)
+	}
+	if len(stack.UnreadableFiles) > 0 {
+		return fmt.Errorf("the compose file %s of the stack %q cannot be opened by the account this session runs as (permission denied). "+
+			"Choose the account that owns it in the drop-down at the top right of the page", stack.UnreadableFiles[0], stack.Project)
 	}
 	if len(stack.MissingFiles) > 0 {
 		return fmt.Errorf("the compose file %s of the stack %q no longer exists on this host, so Docker Compose cannot act on it. "+

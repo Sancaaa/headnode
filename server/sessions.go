@@ -346,6 +346,13 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		if !s.requireRunAs(w, u, hostID, osName, runAs) {
 			return
 		}
+		// An agent that lists accounts (0.13.0 and later) can still be too old for THIS kind:
+		// it would ignore the field and open the Docker session as its own account, with no
+		// sign of it, and the person would then see another account's files as missing.
+		if req.Kind == protocol.KindDocker && protocol.VersionOlder(s.agents.agentVersion(hostID), dockerRunAsFrom) {
+			writeError(w, http.StatusBadRequest, "this agent is older than "+dockerRunAsFrom+" and cannot run Docker as another account: update it (sudo headnode update on the host)")
+			return
+		}
 	}
 
 	// What the session may do depends on its kind and on the user's role. The
@@ -507,6 +514,10 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store") // it can hold a VNC password
 	writeJSON(w, http.StatusCreated, reply)
 }
+
+// dockerRunAsFrom is the first agent version that runs a docker session as another account
+// (D-75). Its hello lists accounts from 0.13.0, so listing them is not enough to be sent one.
+const dockerRunAsFrom = "0.13.2"
 
 // accountNameRe is a Linux account name as the agent and install.sh accept it (D-73).
 var accountNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)

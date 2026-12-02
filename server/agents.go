@@ -35,6 +35,9 @@ type onlineAgent struct {
 	// on the connection that is open now: an agent that was updated or reconfigured and
 	// reconnected replaces the list, and an offline host has none.
 	runAs []string
+	// The agent's own version, from the same hello: what the open connection can do, which a
+	// feature that was added later than the account list needs to know (docker run_as, D-75).
+	version string
 }
 
 // registry is the in-memory "who is online" map (architecture.md §3.1).
@@ -164,6 +167,16 @@ func (r *registry) offersRunAs(id, account string) bool {
 	return false
 }
 
+// agentVersion is the version the online agent said in its hello, or "" if it is offline.
+func (r *registry) agentVersion(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a, ok := r.online[id]; ok {
+		return a.version
+	}
+	return ""
+}
+
 // authenticateAgent checks "Authorization: Bearer <agent_id>.<agent_secret>"
 // and returns the agent id.
 func (s *Server) authenticateAgent(r *http.Request) (agentID string, ok bool) {
@@ -261,7 +274,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	me := &onlineAgent{conn: conn, runAs: cleanRunAs(hello.RunAs)}
+	me := &onlineAgent{conn: conn, runAs: cleanRunAs(hello.RunAs), version: hello.AgentVersion}
 	if old := s.agents.add(agentID, me); old != nil {
 		// The agent reconnected before we noticed its old connection was dead.
 		// CloseNow, not Close: the old connection is probably half-dead and
