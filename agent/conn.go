@@ -33,8 +33,12 @@ import (
 // version is how a person can tell whether a host is up to date, and 0.13.0 "run as"
 // an app account and the `helper` mode behind it (D-73): an older agent would ignore
 // `run_as` and open the session as its own account, which is why the server only sends
-// it to a host whose hello lists the account.
-const Version = "0.13.0"
+// it to a host whose hello lists the account, and 0.13.1 the `add`, `remove` and `user`
+// commands that choose those accounts on the host (D-74), which 0.13.0 does not have: it
+// only took them from the install command. Every change to what the program can do needs
+// a new number here, or the dashboard says "up to date" and `sudo headnode update`
+// changes nothing (D-66, D-67).
+const Version = "0.13.1"
 
 const (
 	heartbeatInterval = 20 * time.Second

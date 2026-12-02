@@ -202,7 +202,7 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 
 **Docs and release**
 - [x] `docs/architecture.md` §6 (permissions table) and §7 (what run-as means), README security model, `docs/deploy.md`: the dedicated agent account is the recommended setup for hosts that use run-as
-- [x] The agent is 0.13.0, so the Hosts page offers the update (M10)
+- [x] The agent is 0.13.0, so the Hosts page offers the update (M10); 0.13.1 adds `sudo headnode add` (D-74), so hosts that already run 0.13.0 are offered the update again
 
 **Done when:** on a VM with an agent running as a dedicated account and on which `sudo headnode add app1` was run: an admin opens a Shell as `app1`, `whoami` says `app1`, and a `nologin` account gets bash with the notice; the file manager as `app1` lists `/home/app1` (or the app folder), edits a file, and the file still belongs to `app1`; a file and a folder sent as `app1` belong to `app1`; a download as `app1` of a file only `app1` can read works; each of these is in the audit log with `run_as=app1`, and `/var/log/auth.log` (or the journal) shows the `sudo` lines; an operator and a viewer see no Run as and get 403 from the API; a `run_as` the host does not list (`root`, `app2`) is refused by the server and, sent by hand, by the agent; removing admin from a user ends their run-as session; an agent older than 0.13.0 is never sent a `run_as`; `sudo headnode remove app1` removes the sudoers file and the dropdown; the install command run again keeps `app1`; `headnode add` as the agent's own non-sudo account is refused.
 
