@@ -3168,7 +3168,12 @@ function mountDocker(host, box) {
   }
 
   function stackRow(stack, expanded) {
-    const missing = !stack.command || (stack.missing_files && stack.missing_files.length > 0);
+    // The stack's buttons are greyed out when Compose could not act on it from here: no
+    // command, a compose file that is gone, or one this account may not open (D-75). The
+    // last one is not "a bug in the stack": choosing the account that owns the file, at the
+    // top right, makes the buttons work, so the row says which.
+    const unreadable = Boolean(stack.unreadable_files && stack.unreadable_files.length > 0);
+    const missing = !stack.command || (stack.missing_files && stack.missing_files.length > 0) || unreadable;
     const anyRunning = stack.running > 0;
     const dotKind = stack.running === stack.total && stack.total > 0
       ? 'running'
@@ -3190,6 +3195,7 @@ function mountDocker(host, box) {
       ? iconOnly('Down stack', ICON_STOP, () => stackDialog(stack, 'down'), 'docker-act-primary')
       : iconOnly('Up stack', ICON_PLAY, () => stackDialog(stack, 'up'), 'docker-act-primary');
     if (missing) primaryBtn.disabled = true;
+    if (unreadable) primaryBtn.title = 'This account cannot open the compose file: choose the account that owns it at the top right';
 
     const menu = moreButton([
       anyRunning ? { label: 'Up', run: () => stackDialog(stack, 'up') } : null,
