@@ -339,8 +339,8 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	// and it never lists accounts, so it is never asked.
 	runAs := req.Params.RunAs
 	if runAs != "" {
-		if req.Kind != protocol.KindShell && req.Kind != protocol.KindFiles {
-			writeError(w, http.StatusBadRequest, "run_as is only for terminal and file sessions")
+		if req.Kind != protocol.KindShell && req.Kind != protocol.KindFiles && req.Kind != protocol.KindDocker {
+			writeError(w, http.StatusBadRequest, "run_as is only for terminal, file and Docker sessions")
 			return
 		}
 		if !s.requireRunAs(w, u, hostID, osName, runAs) {
@@ -420,7 +420,10 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "you do not have permission to use Docker on this host")
 			return
 		}
-		kindParams = struct{}{} // the agent needs nothing from the browser
+		kindParams = protocol.DockerParams{RunAs: runAs} // all the agent needs from the browser is the account (D-75)
+		if runAs != "" {
+			need = actionRunAs // lasts as long as the user is an administrator, like every run-as session (D-73)
+		}
 	case protocol.KindFiles:
 		canRead, err := s.can(u, hostID, actionFilesRead)
 		if err != nil {

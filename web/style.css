@@ -279,6 +279,8 @@ body.logged-out .main { background: var(--bg-app); }
 }
 .tabs a:hover { color: var(--text); text-decoration: none; }
 .tabs a.active { color: var(--text); font-weight: 500; border-bottom-color: var(--accent); }
+/* the account the host's pages act as, "user - host", at the right end of the tabs (D-75) */
+.tabs .account-picker { margin-left: auto; align-self: center; margin-bottom: 4px; }
 .terminal {
   height: calc(100vh - 360px); min-height: 320px;
   padding: 8px; box-sizing: border-box;

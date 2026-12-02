@@ -37,8 +37,9 @@ import (
 // commands that choose those accounts on the host (D-74), which 0.13.0 does not have: it
 // only took them from the install command. Every change to what the program can do needs
 // a new number here, or the dashboard says "up to date" and `sudo headnode update`
-// changes nothing (D-66, D-67).
-const Version = "0.13.1"
+// changes nothing (D-66, D-67). 0.13.2 runs a docker session as an app account too (D-75),
+// which 0.13.1 ignores and would open as its own account.
+const Version = "0.13.2"
 
 const (
 	heartbeatInterval = 20 * time.Second

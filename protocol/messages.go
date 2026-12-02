@@ -394,6 +394,15 @@ type VNCSet struct {
 // because the Docker socket is root on the host.
 const KindDocker = "docker"
 
+// DockerParams are the parameters of a docker session. RunAs runs the whole session as
+// another account (M13, D-75): `docker compose` then reads the stack's files as the
+// account that owns them, which is the point, and the account needs the right to use
+// Docker itself. "" is the agent's own account, as before. An agent older than 0.13.2
+// ignores the field, which is why the server only sends it to a host that listed the account.
+type DockerParams struct {
+	RunAs string `json:"run_as,omitempty"`
+}
+
 // TypeDockerChange is what the agent reports, on the control connection, after it
 // tried to change something in a docker session, Docker's refusals included. It
 // plays the part file_change plays for the file manager (D-37): the relay does not

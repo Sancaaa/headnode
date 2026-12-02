@@ -804,6 +804,7 @@ function deleteHostDialog(host) {
 let pageSession = null; // { dispose() } of the terminal or file manager on screen
 
 function disposePage() {
+  accountChanged = () => {}; // the page that wanted to hear about the account is going
   if (pageSession) {
     pageSession.dispose();
     pageSession = null;
@@ -819,7 +820,7 @@ function openSocket(sessionId) {
 }
 
 // Overview | Terminal, on both pages of a host (design.md §6).
-function hostTabs(host, active) {
+function hostTabs(host, active, picker = null) {
   return h('nav', { class: 'tabs' },
     h('a', { href: hostLink(host.id), class: active === 'overview' ? 'active' : null }, 'Overview'),
     isWindows(host) ? null : h('a', { href: terminalHref(host.id), class: active === 'terminal' ? 'active' : null }, 'Terminal'),
@@ -835,7 +836,10 @@ function hostTabs(host, active) {
       ? h('a', { href: dockerHref(host.id), class: active === 'docker' ? 'active' : null }, 'Docker')
       : null,
     // Last, and not a page of ours: it leaves for the host's own Proxmox web interface.
-    proxmoxButton(host, null, false));
+    proxmoxButton(host, null, false),
+    // The account the pages of this host act as, at the right end (D-75). Only the pages that
+    // are built once per visit have it: a drop-down redrawn by the 2-second poll could not be used.
+    picker);
 }
 
 // What the Terminal and Files pages say when someone opens them for a Windows
@@ -849,11 +853,12 @@ function windowsNotice(host) {
 
 function renderTerminalPage(host) {
   document.title = host.name + ' · headnode';
+  const picker = host.online && !isWindows(host) ? accountPicker(host) : null;
   const page = [
     h('a', { class: 'back', href: '#/' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
-    hostTabs(host, 'terminal'),
+    hostTabs(host, 'terminal', picker),
   ];
   if (isWindows(host)) {
     page.push(windowsNotice(host));
@@ -868,35 +873,58 @@ function renderTerminalPage(host) {
   const box = h('div', { class: 'terminal' });
   const status = h('span', { class: 'sub' });
   const reconnect = h('button', { class: 'btn', type: 'button', hidden: '' }, 'Reconnect');
-  const runAs = runAsSelect(host);
   // Escape is kept for the terminal in full screen (vim needs it), see fullscreenButton.
-  page.push(box, h('div', { class: 'terminal-bar' },
-    runAs ? [h('label', { class: 'sub' }, 'Run as'), runAs] : null,
-    status, reconnect, fullscreenButton(box, ['Escape'])));
+  page.push(box, h('div', { class: 'terminal-bar' }, status, reconnect, fullscreenButton(box, ['Escape'])));
 
   // xterm measures its box to decide how many columns fit, so the box has to be
   // on the page first. This runs right after refresh() has inserted the nodes.
-  queueMicrotask(() => mountTerminal(host, box, status, reconnect, runAs));
+  queueMicrotask(() => mountTerminal(host, box, status, reconnect));
   return page;
 }
 
 // The accounts an administrator may open a session as on this host (M13, D-73). The
 // server sends them to administrators only, so for everybody else this is empty and no
-// "Run as" is drawn: hiding it is a courtesy, the server refuses anyone else anyway.
+// account picker is drawn: hiding it is a courtesy, the server refuses anyone else anyway.
 function runAsAccounts(host) {
   return (host.info && host.info.run_as) || [];
 }
 
-// The "Run as" choice: the agent's own account first (the default, and what a session
-// has always been), then each account the host offers. null when there is nothing to
-// choose. An account in the docker group is marked, because it is root by another road.
-function runAsSelect(host) {
+// The account the pages of a host act as (M13, D-75): ONE choice for the whole stay on a
+// host. The terminal, the file manager, Docker, downloads and file sends all use it, and
+// moving between those tabs keeps it, so it is not asked again on each. It is kept nowhere:
+// it is gone when you leave the host's pages (see the hashchange handler), and the next visit
+// starts as the agent's own account. '' is the agent's own account.
+let hostAccount = { hostId: null, name: '' };
+
+// What the page that was opened wants done when the choice changes: the terminal reconnects
+// as the other account, the file manager and Docker start a session for it. Set by the page
+// when it is built, and cleared with it (disposePage).
+let accountChanged = () => {};
+
+function chosenAccount(host) {
+  return hostAccount.hostId === host.id ? hostAccount.name : '';
+}
+
+// The picker: one drop-down, "user - host", at the right end of the tabs, in the size of
+// the other small inputs. The agent's own account first, then each account the host offers.
+// null when there is nothing to choose: for everybody but administrators (the server sends
+// the list to nobody else), and on a host that lists no account.
+function accountPicker(host) {
   const accounts = runAsAccounts(host);
   if (accounts.length === 0) return null;
-  const docker = (host.info && host.info.run_as_docker) || [];
-  return h('select', { class: 'input input-small', 'aria-label': 'Run as' },
-    h('option', { value: '' }, (host.info.user || 'the agent') + ' (agent account)'),
-    accounts.map((name) => h('option', { value: name }, docker.includes(name) ? name + ' (in the docker group)' : name)));
+  const label = (name) => name + ' - ' + host.name;
+  const select = h('select', { class: 'input input-small account-picker', 'aria-label': 'Account' },
+    h('option', { value: '' }, label((host.info && host.info.user) || 'agent')),
+    accounts.map((name) => h('option', { value: name }, label(name))));
+  // An account that the host no longer offers is forgotten, not shown as an empty box.
+  const chosen = chosenAccount(host);
+  select.value = accounts.includes(chosen) ? chosen : '';
+  hostAccount = { hostId: host.id, name: select.value };
+  select.addEventListener('change', () => {
+    hostAccount = { hostId: host.id, name: select.value };
+    accountChanged();
+  });
+  return select;
 }
 
 // A button that shows the terminal or the remote screen in the browser's own full-screen
@@ -939,7 +967,7 @@ function plain(text) {
   return String(text || '').replace(/[\u0000-\u001f\u007f]/g, '');
 }
 
-function mountTerminal(host, box, status, reconnect, runAs) {
+function mountTerminal(host, box, status, reconnect) {
   if (!window.Terminal || !window.FitAddon) {
     box.replaceChildren(h('div', { class: 'notice' },
       'The terminal library is missing. Download xterm.js into web/vendor (see web/vendor/README.md) and restart the server.'));
@@ -974,8 +1002,8 @@ function mountTerminal(host, box, status, reconnect, runAs) {
   const observer = new ResizeObserver(() => fit.fit());
   observer.observe(box);
 
-  // Who the terminal is for: '' is the agent's own account.
-  const account = () => (runAs ? runAs.value : '');
+  // Who the terminal is for: the account chosen for this host, '' being the agent's own.
+  const account = () => chosenAccount(host);
   // The page says whose terminal this is, NAME@host, as a shell prompt does.
   const label = () => (account() ? account() + '@' + host.name : host.name);
 
@@ -1022,17 +1050,15 @@ function mountTerminal(host, box, status, reconnect, runAs) {
   // Choosing another account ends this terminal and opens one for that account. The old
   // socket's close handler is taken off first: it would write "[session closed]" into
   // the terminal of the new account.
-  if (runAs) {
-    runAs.addEventListener('change', () => {
-      if (ws) {
-        ws.onclose = null;
-        ws.close(1000);
-        ws = null;
-      }
-      term.clear();
-      connect();
-    });
-  }
+  accountChanged = () => {
+    if (ws) {
+      ws.onclose = null;
+      ws.close(1000);
+      ws = null;
+    }
+    term.clear();
+    connect();
+  };
 
   pageSession = {
     dispose() {
@@ -1451,11 +1477,12 @@ function joinPath(dir, name) {
 
 function renderFilesPage(host) {
   document.title = host.name + ' · headnode';
+  const picker = host.online && !isWindows(host) ? accountPicker(host) : null; // admins only (D-75)
   const page = [
     h('a', { class: 'back', href: '#/' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
-    hostTabs(host, 'files'),
+    hostTabs(host, 'files', picker),
   ];
   if (isWindows(host)) {
     page.push(windowsNotice(host));
@@ -1467,17 +1494,16 @@ function renderFilesPage(host) {
     return page;
   }
   const box = h('div', { class: 'files' });
-  const runAs = runAsSelect(host); // admins only, and only where the host lists accounts (D-73)
   page.push(box);
   // Like the terminal: built once the box is on the page, and never redrawn by the poll.
-  queueMicrotask(() => mountFiles(host, box, runAs));
+  queueMicrotask(() => mountFiles(host, box));
   return page;
 }
 
 // The file manager talks to the agent over one session WebSocket. It sends a
 // JSON request with an id, and the agent answers with the same id (protocol.md
 // §4), so several requests can be in flight and each answer finds its caller.
-function mountFiles(host, box, runAs) {
+function mountFiles(host, box) {
   let ws = null;
   let disposed = false;
   let readonly = true;  // until the server says otherwise
@@ -1508,12 +1534,10 @@ function mountFiles(host, box, runAs) {
   const uploadButton = iconButton('Upload', ICON_UPLOAD, () => uploadDialog());
   uploadButton.hidden = true;
   const reconnect = h('button', { class: 'btn', type: 'button', hidden: '' }, 'Reconnect');
-  // Who is browsing: the account chosen in "Run as", and a badge that says so whenever it is
-  // not the agent's own. Nothing here when the host offers no accounts (D-73).
-  const account = () => (runAs ? runAs.value : '');
-  const accountBadge = h('span', { class: 'tag', hidden: '', title: 'Every file here is seen and changed as this account' });
-  const bar = h('div', { class: 'path-bar' }, backButton, crumbsBox, reloadButton, newFolder, uploadButton,
-    runAs ? [h('label', { class: 'sub' }, 'Run as'), runAs, accountBadge] : null, reconnect);
+  // Who is browsing: the account chosen for this host, '' being the agent's own (D-75). It is
+  // chosen at the top right of the page, and is the same for every tab of the host.
+  const account = () => chosenAccount(host);
+  const bar = h('div', { class: 'path-bar' }, backButton, crumbsBox, reloadButton, newFolder, uploadButton, reconnect);
   // Narrowing and showing: both only change what is drawn, never what the host is
   // asked, so they are instant even in a folder with thousands of entries.
   const filterInput = h('input', {
@@ -2433,8 +2457,6 @@ function mountFiles(host, box, runAs) {
     message.textContent = 'Connecting…';
     const who = account();
     const params = who ? { run_as: who } : {};
-    accountBadge.hidden = !who;
-    accountBadge.textContent = who ? 'as ' + who : '';
     const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'files', params });
     if (disposed) return;
     if (!result.ok) {
@@ -2479,28 +2501,26 @@ function mountFiles(host, box, runAs) {
   reconnect.addEventListener('click', connect);
   // Choosing another account ends this session and starts a new one for it, in that
   // account's home. Nothing of the old listing stays: it is what another account saw.
-  if (runAs) {
-    runAs.addEventListener('change', () => {
-      if (ws) {
-        ws.onclose = null;
-        ws.close(1000);
-        ws = null;
-      }
-      for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
-      pending.clear();
-      dir = null;
-      backStack.length = 0;
-      backButton.disabled = true;
-      entries = [];
-      selected.clear();
-      filterInput.value = '';
-      filterText = '';
-      crumbs.replaceChildren();
-      listing.replaceChildren();
-      summary.textContent = '';
-      connect();
-    });
-  }
+  accountChanged = () => {
+    if (ws) {
+      ws.onclose = null;
+      ws.close(1000);
+      ws = null;
+    }
+    for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
+    pending.clear();
+    dir = null;
+    backStack.length = 0;
+    backButton.disabled = true;
+    entries = [];
+    selected.clear();
+    filterInput.value = '';
+    filterText = '';
+    crumbs.replaceChildren();
+    listing.replaceChildren();
+    summary.textContent = '';
+    connect();
+  };
 
   pageSession = {
     dispose() {
@@ -2533,13 +2553,16 @@ function hasDocker(host) {
 
 function renderDockerPage(host) {
   document.title = host.name + ' · headnode';
+  const state = host.heartbeat && host.heartbeat.docker;
+  // The account the host's pages act as (D-75): Docker runs as it too, so `docker compose`
+  // reads the stack's files as the account that owns them. Only where Docker is in use.
+  const picker = !isWindows(host) && host.online && host.can_shell && state === 'ok' ? accountPicker(host) : null;
   const page = [
     h('a', { class: 'back', href: '#/' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
-    hostTabs(host, 'docker'),
+    hostTabs(host, 'docker', picker),
   ];
-  const state = host.heartbeat && host.heartbeat.docker;
   if (isWindows(host)) {
     page.push(h('div', { class: 'notice' }, 'Docker is only supported on Linux hosts.'));
   } else if (!host.online) {
@@ -3588,7 +3611,9 @@ function mountDocker(host, box) {
   async function connect() {
     reconnect.hidden = true;
     showMessage('Connecting…', null, false);
-    const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'docker', params: {} });
+    const who = chosenAccount(host); // '' is the agent's own account (D-75)
+    const result = await api('POST', '/api/hosts/' + host.id + '/sessions',
+      { kind: 'docker', params: who ? { run_as: who } : {} });
     if (disposed) return;
     if (!result.ok) {
       showMessage(errorText(result), null, true);
@@ -3618,6 +3643,23 @@ function mountDocker(host, box) {
     };
   }
   reconnect.addEventListener('click', connect);
+  // Another account: the session of the old one ends, and nothing it listed stays on screen.
+  accountChanged = () => {
+    if (ws) {
+      ws.onclose = null;
+      ws.close(1000);
+      ws = null;
+    }
+    for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
+    pending.clear();
+    closeMenu();
+    for (const key of Object.keys(data)) data[key] = [];
+    selectedContainer = null;
+    detailCache = { name: null, logs: null, inspect: null };
+    loaded = false;
+    renderAll();
+    connect();
+  };
 
   pageSession = {
     dispose() {
@@ -4816,6 +4858,10 @@ async function refresh() {
 }
 
 window.addEventListener('hashchange', () => {
+  // The account chosen for a host lasts while you stay on that host's pages (its tabs): leave
+  // them, and coming back starts as the agent's own account again (D-75).
+  const onHost = location.hash.match(/^#\/hosts\/([A-Za-z0-9_]+)(\/|$)/);
+  if (!onHost || onHost[1] !== hostAccount.hostId) hostAccount = { hostId: null, name: '' };
   routeId++;
   lastKey = null;
   renderNav(); // moves the highlight to the new page

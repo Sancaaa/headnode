@@ -187,18 +187,23 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 - [x] `helper ping` and `helper shell`: environment from the account (`HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `XDG_RUNTIME_DIR` when `/run/user/UID` exists), starts in home (or `/`), execs the login shell; `nologin`/`false` gets `/bin/bash` and a one-line notice
 - [x] The agent refuses a `run_as` that is not in its own `-run-as` list; the PTY runs `sudo -n -u NAME -- <exe> helper shell`, arguments separate
 - [x] Server: `actionRunAs` (granted by no role: admins only) is the `need` of every run-as session; `run_as` is accepted only if the host's current `hello` lists it; audit `run_as=NAME` on `session_open` and `session_close`
-- [x] Hosts API sends `user` and `run_as` to admins only; **Run as** dropdown on the Shell tab (default: the agent's own account), shown only to admins and only when the host lists accounts; the terminal tab says `NAME@host`
+- [x] Hosts API sends `user` and `run_as` to admins only; one account drop-down, `user - host`, at the top right of the host page (D-75: no label, one choice for the Terminal, Files and Docker tabs for as long as you stay on the host, the agent's own account again on the next visit), shown only to admins and only when the host lists accounts; the terminal's browser tab says `NAME@host`
 
 **Part 2: file manager**
 - [x] `files` params gain `run_as`; `helper files [-readonly]` serves newline-delimited `FileRequest`/`FileResponse` on stdin/stdout with the same `doFileOp`
 - [x] The agent relays the session to the helper: refuses changes itself when the session is read-only, bounds each answer line (8 MB), checks the id, and makes the `file_change` reports itself from the request and the answer; audit lines carry `run_as`
-- [x] **Run as** dropdown in the file manager header, and a badge showing which account is browsing
+- [x] The file manager uses the account chosen for the host (one drop-down at the top right of the host page, D-75; it replaced the first form of this item, a box in the file manager header with a badge)
 
 **Part 3: download and file send**
 - [x] `download` params gain `run_as`: `helper download PATH` writes the header and bytes (a folder as zip) to stdout, the agent relays them; the writers are split from the WebSocket into an `io.Writer`
 - [x] `fetch` gains `run_as`: the agent downloads with its credentials and pipes the body into `helper put …`, which does the `.part` file, the SHA-256 and size check and the rename (or the unzip) as that account, so the files belong to it
 - [x] Transfers to several hosts check the account on each host and refuse a host that does not list it, with a clear message; audit lines carry `run_as`
-- [x] **Run as** choice in the upload and transfer dialogs
+- [x] **Run as** choice in the upload and transfer dialogs (the "Send to hosts" dialog; uploads and downloads in the file manager use the account of the host page)
+
+**Docker as an app account (D-75, added after Part 3)**
+- [x] `docker` params gain `run_as` (`protocol.DockerParams`); `helper docker` serves the Docker tab's requests as JSON lines with the same `dockerSession`, so `docker compose` reads the stack's files as the account that owns them
+- [x] The agent relays the session, checks each request itself, matches answers by id (they come back in any order), and makes the `docker_change` reports itself, also for a change that ends after the tab was closed; audit lines carry `run_as`
+- [x] The Docker tab uses the account chosen for the host; the agent is 0.13.2
 
 **Docs and release**
 - [x] `docs/architecture.md` §6 (permissions table) and §7 (what run-as means), README security model, `docs/deploy.md`: the dedicated agent account is the recommended setup for hosts that use run-as
@@ -206,7 +211,7 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 
 **Done when:** on a VM with an agent running as a dedicated account and on which `sudo headnode add app1` was run: an admin opens a Shell as `app1`, `whoami` says `app1`, and a `nologin` account gets bash with the notice; the file manager as `app1` lists `/home/app1` (or the app folder), edits a file, and the file still belongs to `app1`; a file and a folder sent as `app1` belong to `app1`; a download as `app1` of a file only `app1` can read works; each of these is in the audit log with `run_as=app1`, and `/var/log/auth.log` (or the journal) shows the `sudo` lines; an operator and a viewer see no Run as and get 403 from the API; a `run_as` the host does not list (`root`, `app2`) is refused by the server and, sent by hand, by the agent; removing admin from a user ends their run-as session; an agent older than 0.13.0 is never sent a `run_as`; `sudo headnode remove app1` removes the sudoers file and the dropdown; the install command run again keeps `app1`; `headnode add` as the agent's own non-sudo account is refused.
 
-Not in M13: Windows, `doas`, run-as for tunnels, VNC or the Docker tab, letting group operators use it, per-account permissions, choosing accounts from the dashboard (the list belongs to root on the host).
+Not in M13: Windows, `doas`, run-as for tunnels or VNC, letting group operators use it, per-account permissions, choosing accounts from the dashboard (the list belongs to root on the host).
 
 ---
 

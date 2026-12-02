@@ -25,7 +25,7 @@ import (
 // process with the login shell.
 func RunHelper(args []string) error {
 	if len(args) == 0 {
-		return errors.New("helper needs a command: ping, shell, files, download or put")
+		return errors.New("helper needs a command: ping, shell, files, download, docker or put")
 	}
 	// The sudoers rule never names root, and the installer and the agent refuse it. This
 	// is the last of those checks and costs nothing: a helper that finds itself running
@@ -59,6 +59,11 @@ func RunHelper(args []string) error {
 		}
 		helperFilesSetup()
 		return serveDownload(context.Background(), args[1], os.Stdout)
+	case "docker":
+		// The Docker tab's requests as JSON lines, answered as JSON lines (D-75). HOME is set
+		// from the account, because `docker compose` reads its configuration from there.
+		helperFilesSetup()
+		return serveDockerLines(context.Background(), os.Stdin, os.Stdout, dockerSocket)
 	case "put":
 		// The file arrives on standard input; a failure is one line on standard error.
 		if err := servePut(args[1:], os.Stdin); err != nil {

@@ -132,9 +132,23 @@ func (d *dockerSession) ensure(ctx context.Context) error {
 // becomes {"ok":false,"error":"..."} for that request, so one bad request cannot
 // end the session. A change that was tried is reported, Docker's refusal included.
 func (d *dockerSession) handle(ctx context.Context, data []byte) protocol.DockerResponse {
+	resp, req, err := d.process(ctx, data)
+	var refusal *refusedError
+	if d.report != nil && protocol.IsDockerChange(req.Op) && !errors.As(err, &refusal) {
+		d.report(protocol.DockerChange{Op: req.Op, Command: resp.Command, OK: err == nil, Error: resp.Error})
+	}
+	return resp
+}
+
+// process is handle without the report: the answer, the request it answers, and the error
+// that made it a failure (nil when it worked). A request that was refused before Docker
+// was asked is a *refusedError. The helper that runs a Docker session as another account
+// (D-75) uses this directly, because it has no connection to the server to report on: the
+// agent makes the reports there, and needs to be told which answers were refusals.
+func (d *dockerSession) process(ctx context.Context, data []byte) (protocol.DockerResponse, protocol.DockerRequest, error) {
 	var req protocol.DockerRequest
 	if err := json.Unmarshal(data, &req); err != nil {
-		return protocol.DockerResponse{Error: "invalid request"}
+		return protocol.DockerResponse{Error: "invalid request"}, req, refuse("invalid request")
 	}
 	resp, err := d.run(ctx, &req)
 	if err != nil {
@@ -143,12 +157,7 @@ func (d *dockerSession) handle(ctx context.Context, data []byte) protocol.Docker
 		resp.OK = true
 	}
 	resp.ID = req.ID
-
-	var refusal *refusedError
-	if d.report != nil && protocol.IsDockerChange(req.Op) && !errors.As(err, &refusal) {
-		d.report(protocol.DockerChange{Op: req.Op, Command: resp.Command, OK: err == nil, Error: resp.Error})
-	}
-	return resp
+	return resp, req, err
 }
 
 // planRequest checks what the browser sent, fills in defaults, and returns the

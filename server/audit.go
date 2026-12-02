@@ -112,7 +112,7 @@ const maxAuditCommand = 400
 // a docker session opened on the very agent that is reporting. Docker's refusals
 // are reported too, and are audited as FAILED with Docker's own message.
 func (s *Server) recordDockerChange(agentID string, c protocol.DockerChange) {
-	userID, ownerAgent, _, ok := s.sessions.changeOwner(c.SessionID, protocol.KindDocker)
+	userID, ownerAgent, runAs, ok := s.sessions.changeOwner(c.SessionID, protocol.KindDocker)
 	if !ok || ownerAgent != agentID {
 		// Same answer for "no such session" and "somebody else's": no hints.
 		slog.Warn("dropped a docker change report for an unknown session", "agent_id", agentID, "session", c.SessionID)
@@ -126,7 +126,7 @@ func (s *Server) recordDockerChange(agentID string, c protocol.DockerChange) {
 	if !c.OK {
 		detail += " FAILED: " + clip(auditText(c.Error), maxAuditError)
 	}
-	s.audit(userID, agentID, "docker_"+c.Op, detail)
+	s.audit(userID, agentID, "docker_"+c.Op, detail+runAsDetail(runAs)) // as whom, from the session record (D-75)
 }
 
 // clip shortens s to at most max characters, without cutting one in half.

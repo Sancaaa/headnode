@@ -192,9 +192,9 @@ func TestOpenSessionRunAsIsRefusedOnWindowsAndForOtherKinds(t *testing.T) {
 	web := w.hosts["web-01"]
 	connectAgentAs(t, w, "web-01", runAsHelloOf("app1"))
 
-	// Only a terminal and the file manager take one: every other kind says so instead of
-	// quietly ignoring it.
-	for _, kind := range []string{"tunnel", "docker"} {
+	// Only a terminal, the file manager and Docker take one: every other kind says so
+	// instead of quietly ignoring it.
+	for _, kind := range []string{"tunnel"} {
 		body := map[string]any{"kind": kind, "params": map[string]any{"run_as": "app1", "target": "127.0.0.1:5900"}}
 		if code, _ := openSession(t, w.clients["root"], w.srv, web, body); code != http.StatusBadRequest {
 			t.Errorf("run_as on a %s session: status = %d, want 400", kind, code)
