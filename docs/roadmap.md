@@ -187,7 +187,7 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 - [x] `helper ping` and `helper shell`: environment from the account (`HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `XDG_RUNTIME_DIR` when `/run/user/UID` exists), starts in home (or `/`), execs the login shell; `nologin`/`false` gets `/bin/bash` and a one-line notice
 - [x] The agent refuses a `run_as` that is not in its own `-run-as` list; the PTY runs `sudo -n -u NAME -- <exe> helper shell`, arguments separate
 - [x] Server: `actionRunAs` (granted by no role: admins only) is the `need` of every run-as session; `run_as` is accepted only if the host's current `hello` lists it; audit `run_as=NAME` on `session_open` and `session_close`
-- [x] Hosts API sends `user` and `run_as` to admins only; one account drop-down, `user - host`, at the top right of the host page (D-75: no label, one choice for the Terminal, Files and Docker tabs for as long as you stay on the host, the agent's own account again on the next visit), shown only to admins and only when the host lists accounts; the terminal's browser tab says `NAME@host`
+- [x] Hosts API sends `user` and `run_as` to admins only; one account drop-down of account names only, at the top right of the host page (D-75: no label, one choice for the Terminal, Files and Docker tabs for as long as you stay on the host, the agent's own account again on the next visit), shown only to admins and only when the host lists accounts; the terminal's browser tab says `NAME@host`
 
 **Part 2: file manager**
 - [x] `files` params gain `run_as`; `helper files [-readonly]` serves newline-delimited `FileRequest`/`FileResponse` on stdin/stdout with the same `doFileOp`

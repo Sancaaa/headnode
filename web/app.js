@@ -905,17 +905,17 @@ function chosenAccount(host) {
   return hostAccount.hostId === host.id ? hostAccount.name : '';
 }
 
-// The picker: one drop-down, "user - host", at the right end of the tabs, in the size of
+// The picker: one drop-down of account names at the right end of the tabs, in the size of
 // the other small inputs. The agent's own account first, then each account the host offers.
 // null when there is nothing to choose: for everybody but administrators (the server sends
 // the list to nobody else), and on a host that lists no account.
 function accountPicker(host) {
   const accounts = runAsAccounts(host);
   if (accounts.length === 0) return null;
-  const label = (name) => name + ' - ' + host.name;
+  // Only the name of the account: the host is already the title of the page.
   const select = h('select', { class: 'input input-small account-picker', 'aria-label': 'Account' },
-    h('option', { value: '' }, label((host.info && host.info.user) || 'agent')),
-    accounts.map((name) => h('option', { value: name }, label(name))));
+    h('option', { value: '' }, (host.info && host.info.user) || 'agent'),
+    accounts.map((name) => h('option', { value: name }, name)));
   // An account that the host no longer offers is forgotten, not shown as an empty box.
   const chosen = chosenAccount(host);
   select.value = accounts.includes(chosen) ? chosen : '';
