@@ -92,7 +92,7 @@ headnode and `infra-node` (Ansible and Terraform) stay two apps on the same VPS,
 2. For each machine `infra-node` should configure, make a **tunnel between hosts** `VPS:122xx → <machine>:22` with the note `ssh for infra-node` (one `122xx` port per machine is the convention).
 3. In `infra-node`, **Add host** with address `127.0.0.1` and that port. **Add to infra-node** on the tunnel's row opens that form already filled in.
 4. Give each machine **the same name** in both apps: the links between them match on it.
-5. Each user puts the addresses of `infra-node` and `orchestra-node` on their **Profile → Other dashboards** (`https://` only); the sidebar then links to them.
+5. An administrator puts the addresses of `infra-node` and `orchestra-node` in **Settings → Other dashboards** (`https://` only); every user's sidebar then links to them (after their next page reload).
 
 Alerts and Telegram are headnode's only (M15). `infra-node` notifies nothing; its runs are in its History.
 

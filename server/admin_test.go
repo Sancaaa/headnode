@@ -355,6 +355,7 @@ func TestAdminRoutesRequireAdmin(t *testing.T) {
 		{"POST", "/api/users/1/password", map[string]any{"password": "a new password"}},
 		{"POST", "/api/users/1/totp-reset", nil},
 		{"PATCH", "/api/users/1", map[string]any{"disabled": true}},
+		{"PUT", "/api/settings/links", map[string]any{"infra_url": "https://evil.example.com", "orchestra_url": ""}},
 	}
 
 	// alice is an operator, which is the most powerful role a non-admin has.

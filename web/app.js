@@ -4648,8 +4648,6 @@ function renderProfile() {
     profileTOTPSection(),
     h('h2', {}, 'Telegram'),
     telegramBox,
-    h('h2', {}, 'Other dashboards'),
-    profileLinksForm(),
     h('h2', {}, 'Where you are logged in'),
     sessionsBox,
   ];
@@ -4800,7 +4798,8 @@ async function loadSessions(box) {
 
 // ------------------------------------------------------------ Settings page
 
-// For administrators (M15, D-80): the thresholds of the alert rules, and the Telegram bot. The server
+// For administrators (M15, D-80, D-90): the thresholds of the alert rules, the Telegram bot, and the
+// addresses of the other dashboards that every user's sidebar links to. The server
 // checks every value again; the limits here only save a trip.
 function renderSettings(alertSettings) {
   document.title = 'Settings · headnode';
@@ -4812,6 +4811,8 @@ function renderSettings(alertSettings) {
     alertSettingsForm(alertSettings),
     h('h2', {}, 'Telegram'),
     telegramBox,
+    h('h2', {}, 'Other dashboards'),
+    dashboardLinksForm(),
   ];
 }
 
@@ -4958,9 +4959,9 @@ async function loadMyTelegram(box) {
     button('Connect Telegram', 'btn btn-primary', () => connectTelegramDialog(reload)));
 }
 
-// The addresses of the person's own infra-node and orchestra-node (D-81). They only become links: nothing
-// is sent to them, and the server keeps only https addresses.
-function profileLinksForm() {
+// The addresses of infra-node and orchestra-node (D-81, D-90): the same for everybody, set here by an
+// administrator. They only become links: nothing is sent to them, and the server keeps only https addresses.
+function dashboardLinksForm() {
   const infra = h('input', { class: 'input', name: 'infra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://infra.example.com', value: me.infra_url || '' });
   const orchestra = h('input', { class: 'input', name: 'orchestra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://orchestra.example.com', value: me.orchestra_url || '' });
   const message = formMessage();
@@ -4972,7 +4973,7 @@ function profileLinksForm() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     save.disabled = true;
-    const result = await api('PUT', '/api/me/links', { infra_url: infra.value.trim(), orchestra_url: orchestra.value.trim() });
+    const result = await api('PUT', '/api/settings/links', { infra_url: infra.value.trim(), orchestra_url: orchestra.value.trim() });
     save.disabled = false;
     if (!result.ok) {
       message.show(errorText(result), true);
@@ -4982,7 +4983,7 @@ function profileLinksForm() {
     me.orchestra_url = result.data.orchestra_url;
     infra.value = me.infra_url;
     orchestra.value = me.orchestra_url;
-    renderNav(); // the sidebar changes at once
+    renderNav(); // this sidebar changes at once; the others' at their next login or reload
     message.show('Saved.', false);
   });
   return form;
@@ -5179,7 +5180,7 @@ const AUDIT_LABELS = {
   telegram_token_set: 'Telegram bot token set',
   telegram_token_clear: 'Telegram bot token removed',
   telegram_url_set: 'Telegram public address changed',
-  profile_links: 'Other dashboards changed',
+  dashboard_links: 'Other dashboards changed',
 };
 
 // What a session is called in the log. The server writes the same two actions

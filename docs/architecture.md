@@ -135,12 +135,10 @@ tunnels        id, created_by, src_agent_id, src_port, dst_agent_id, dst_port,
 alerts         id, rule, agent_id, subject, severity, detail, opened_at, resolved_at,
                acked_by, acked_at, notified                  -- one open row per (rule, agent_id, subject), by a partial unique index
 host_mutes     agent_id, until, muted_by
-settings       key, value                                    -- admin settings: alert thresholds, the public address (never the bot token)
+settings       key, value                                    -- admin settings: alert thresholds, the public address, the two dashboard links (never the bot token)
 telegram_links user_id, chat_id, linked_at                   -- one chat per user, one user per chat
 telegram_codes code_hash, user_id, expires_at                -- one-time link code, stored hashed, valid 10 minutes
 ```
-
-`users` also has `infra_url` and `orchestra_url` (M15): each person's links to the other dashboards, `https://` only, empty = none.
 
 **Online** status is not stored in the database. It exists only in memory: "is there an open control connection?". `last_seen_at` is written on heartbeat so the dashboard can show "last online 3 hours ago".
 
@@ -207,7 +205,7 @@ server/                     one package, split by FILE:
   tunnels.go, tunnels_api.go  tunnels between hosts: bringing them up, the API (M14)
   alerts.go, alerts_api.go  the alert rules and their 30-second look; the alerts, ack, mute and settings API (M15)
   telegram.go, telegram_api.go  the bot (polling, a send queue), the token file; linking a user, test, public address (M15)
-  links.go                  each person's links to the other dashboards (M15)
+  links.go                  the links to the other dashboards, set by an admin, shown to everybody (M15, D-90)
   audit.go
 agent/                      conn.go (control + reconnect), shell.go, files.go, download.go, fetch.go, tunnel.go, sysinfo.go,
                             docker.go (the session loop and the heartbeat probe), docker_api.go (the Engine API on the socket),

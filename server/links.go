@@ -6,11 +6,15 @@ import (
 	"strings"
 )
 
-// Links to the other dashboards (M15, D-81, D-89): each person keeps the addresses of their own
-// infra-node and orchestra-node on the Profile, and the page shows them as links. The server
-// only stores them; it never calls them.
+// Links to the other dashboards (M15, D-81, D-90): one address for infra-node and one for
+// orchestra-node, the same for everybody, set by an admin in Settings. The server only stores
+// them and hands them to the page in /api/me; it never calls them.
 
-const maxLinkLen = 2048
+const (
+	maxLinkLen              = 2048
+	settingsInfraURLKey     = "infra_url"
+	settingsOrchestraURLKey = "orchestra_url"
+)
 
 // cleanDashboardURL checks an address that the page will put in an href. Only https: a
 // `javascript:` address there would run in headnode's own page. "" is allowed and means none.
@@ -31,16 +35,31 @@ func cleanDashboardURL(raw string) (string, bool) {
 	return raw, true
 }
 
-// ownLinks reads the two addresses of one user.
-func (s *Server) ownLinks(userID int64) (infra, orchestra string, err error) {
-	err = s.db.QueryRow(`SELECT infra_url, orchestra_url FROM users WHERE id = ?`, userID).Scan(&infra, &orchestra)
-	return infra, orchestra, err
+// dashboardLinks reads the two addresses. A missing row is "", so a new database has no links.
+func (s *Server) dashboardLinks() (infra, orchestra string, err error) {
+	rows, err := s.db.Query(`SELECT key, value FROM settings WHERE key IN (?, ?)`, settingsInfraURLKey, settingsOrchestraURLKey)
+	if err != nil {
+		return "", "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return "", "", err
+		}
+		if k == settingsInfraURLKey {
+			infra = v
+		} else {
+			orchestra = v
+		}
+	}
+	return infra, orchestra, rows.Err()
 }
 
-// PUT /api/me/links {"infra_url": "https://…", "orchestra_url": ""} → both as saved. Both
-// fields are required, so a form that sends only one cannot erase the other by mistake; an
-// empty text hides that link.
-func (s *Server) handlePutMyLinks(w http.ResponseWriter, r *http.Request) {
+// PUT /api/settings/links {"infra_url": "https://…", "orchestra_url": ""} → both as saved
+// (admin only). Both fields are required, so a form that sends only one cannot erase the other
+// by mistake; an empty text hides that link.
+func (s *Server) handlePutLinkSettings(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	var req struct {
 		InfraURL     *string `json:"infra_url"`
@@ -59,10 +78,28 @@ func (s *Server) handlePutMyLinks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "an address must start with https:// and have a host, nothing after it, at most 2048 characters")
 		return
 	}
-	if _, err := s.db.Exec(`UPDATE users SET infra_url = ?, orchestra_url = ? WHERE id = ?`, infra, orchestra, u.ID); err != nil {
+	// One transaction, so a failure cannot leave one address new and the other old.
+	tx, err := s.db.Begin()
+	if err != nil {
 		internalError(w, "save the links", err)
 		return
 	}
-	s.audit(u.ID, "", "profile_links", "infra="+infra+" orchestra="+orchestra)
+	defer tx.Rollback()
+	for _, kv := range [][2]string{{settingsInfraURLKey, infra}, {settingsOrchestraURLKey, orchestra}} {
+		if kv[1] == "" {
+			_, err = tx.Exec(`DELETE FROM settings WHERE key = ?`, kv[0])
+		} else {
+			_, err = tx.Exec(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, kv[0], kv[1])
+		}
+		if err != nil {
+			internalError(w, "save the links", err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		internalError(w, "save the links", err)
+		return
+	}
+	s.audit(u.ID, "", "dashboard_links", "infra="+infra+" orchestra="+orchestra)
 	writeJSON(w, http.StatusOK, map[string]string{"infra_url": infra, "orchestra_url": orchestra})
 }

@@ -96,7 +96,6 @@ func (s *Server) Handler() http.Handler {
 	// The Profile page (M11, D-69): every user, for their own account only. None takes a
 	// user id: they all act on currentUser, so one user cannot reach another's.
 	api.HandleFunc("PATCH /api/me", s.handlePatchMe)
-	api.HandleFunc("PUT /api/me/links", s.handlePutMyLinks)
 	api.HandleFunc("POST /api/me/password", s.handleChangePassword)
 	api.HandleFunc("POST /api/me/totp/reset", s.handleResetMyTOTP)
 	api.HandleFunc("GET /api/me/sessions", s.handleListMySessions)
@@ -153,6 +152,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /api/hosts/{id}/mute", s.handleUnmuteHost)
 	api.HandleFunc("GET /api/settings/alerts", s.adminOnly(s.handleGetAlertSettings))
 	api.HandleFunc("PUT /api/settings/alerts", s.adminOnly(s.handlePutAlertSettings))
+	// The addresses of the other dashboards (D-90): everybody reads them in /api/me, only an
+	// administrator changes them.
+	api.HandleFunc("PUT /api/settings/links", s.adminOnly(s.handlePutLinkSettings))
 	// Telegram (M15, D-88). The bot token and the test are for administrators; linking a chat
 	// is for everyone, for their own account.
 	api.HandleFunc("GET /api/settings/telegram", s.adminOnly(s.handleGetTelegramSettings))

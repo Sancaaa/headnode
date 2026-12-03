@@ -14,7 +14,7 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 |---|---|---|---|
 | `POST` | `/api/login` | `{username, password, code?, client?}` → mandatory TOTP step 1 (`totp_setup` / `totp_required`) and step 2 (sets `hn_session` cookie or returns CLI token) | M2 |
 | `POST` | `/api/logout` | Ends the login session | M2 |
-| `GET` | `/api/me` | Current user, what they may do, the server's version and start time, and their `infra_url` and `orchestra_url` (M15) | M2 |
+| `GET` | `/api/me` | Current user, what they may do, the server's version and start time, and the installation's `infra_url` and `orchestra_url` (M15, D-90) | M2 |
 | `POST` | `/api/me/totp/reset` | `{password, code}` → resets the caller's authenticator, ends all their sessions | D-71 |
 | `GET` | `/api/hosts` | Agents the user may see, with online status | M1 |
 | `GET` | `/api/hosts/{id}` | Details of one agent | M1 |
@@ -41,7 +41,7 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `POST` | `/api/settings/telegram/test` | Send a test message to the administrator's own linked chat | M15 |
 | `GET`, `DELETE` | `/api/me/telegram` | Is there a bot, is my account linked / unlink it | M15 |
 | `POST` | `/api/me/telegram/link` | A `t.me/<bot>?start=<code>` address that links the chat that opens it to my account | M15 |
-| `PUT` | `/api/me/links` | `{infra_url, orchestra_url}`: the person's own links to the other dashboards (https only, empty hides) | M15 |
+| `PUT` | `/api/settings/links` | `{infra_url, orchestra_url}`: the links to the other dashboards, the same for everybody (admin; https only, empty hides) | M15 |
 | `GET`, `POST` | `/api/groups` | List / create groups (admin) | M2 |
 | `GET`, `POST` | `/api/users` | List / create users (admin) | M2 |
 | `GET` | `/api/groups/{id}` | One group with its members (admin) | M2 |
@@ -226,8 +226,8 @@ https://headnode.example.com/#/hosts/<id>
 
 A resolved alert is `[RESOLVED] …`. Messages wait in a queue (256) and go one by one. A message that Telegram refuses is logged and **not** tried again; the polling (not the sending) backs off after an error, 5 seconds doubled up to 60. When there is no token, or the queue is full, the alert is not marked as sent and is offered again at the next look. Audit actions of this part: `telegram_link`, `telegram_unlink`, `telegram_token_set` (the detail is `bot=<name>`), `telegram_token_clear`, `telegram_url_set`.
 
-#### Links to the other dashboards (M15, D-81, D-89)
-**`PUT /api/me/links`** `{"infra_url": "https://…", "orchestra_url": ""}` → both as saved. Every user, for their own account only. Both fields are required (`400` when one is missing, so a form that sends one cannot erase the other); an empty text hides that link. An address must be `https://`, with a host, no user, query or fragment, no spaces, at most 2048 bytes (`400` otherwise); a closing `/` is dropped. They are two columns of `users` and are returned by `GET /api/me` as `infra_url` and `orchestra_url` (`""` = none). The server only stores them: it never calls them. The page checks them again before it puts one in an `href`. Audit `profile_links`, with both addresses.
+#### Links to the other dashboards (M15, D-81, D-90)
+**`PUT /api/settings/links`** `{"infra_url": "https://…", "orchestra_url": ""}` → both as saved. Administrators only (`403` otherwise). Both fields are required (`400` when one is missing, so a form that sends one cannot erase the other); an empty text hides that link. An address must be `https://`, with a host, no user, query or fragment, no spaces, at most 2048 bytes (`400` otherwise); a closing `/` is dropped. They are two rows of the `settings` table (no row = none) and are returned to **every** user by `GET /api/me` as `infra_url` and `orchestra_url` (`""` = none). The server only stores them: it never calls them. The page checks them again before it puts one in an `href`. Audit `dashboard_links`, with both addresses.
 
 **`POST /api/hosts/{id}/pull`**: `{"path":"/etc/app/app.conf"}`. Copies a file **or a folder** from a host to the server and stores it as an upload (a folder arrives as a zip archive named `<folder>.zip`, built as it is sent, exactly as for a folder download; the reply then has `"archive": true`, and it is sent on with `extract`) (the same as `POST /api/files`, so it is listed, can be sent with `POST /api/transfers`, and an admin can delete it). It is what "Send to hosts…" in the file manager uses. The bytes come over a `download` session and are streamed to disk while they are hashed. The user needs `files_read` on the host **and** the right to upload (`403` otherwise); `404` for a host they cannot see. The reply is the same as an upload's, plus `archive`: `201 {"id","name","size","sha256","archive":false}`. The audit log has `file_upload` with `from=<path>` (and ` (a folder, zipped)` for a folder), on that host.
 

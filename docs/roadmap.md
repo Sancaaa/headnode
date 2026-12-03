@@ -290,11 +290,11 @@ The idea: the dashboard only helps when it is open. In M15 the server watches wh
 - [x] It asks every 5 seconds while it is open
 
 **Links to the other dashboards (D-81, OD-23)**
-- [x] **Profile → Other dashboards** (every user): **Infra-node URL** and **Orchestra-node URL**, each `https://` only, at most 2048 bytes, empty to hide
-- [x] When set: **Infra-node ↗** and **Orchestra-node ↗** in the sidebar (new tab, `noopener`), **Open in infra-node** on a host's page, and **Add to infra-node** on a tunnel whose source is the server's own host. As built (D-89): the server cannot tell which host is its own, so **Add to infra-node** is on every tunnel the person may change when the Infra-node address is set (the form is only filled in, nothing is sent); the Profile addresses are two columns of `users`, saved by `PUT /api/me/links`, and ride along in `GET /api/me`
-- [x] Audit: `profile_links`
+- [x] **Settings → Other dashboards** (admin): **Infra-node URL** and **Orchestra-node URL**, each `https://` only, at most 2048 bytes, empty to hide. They are the same for everybody (D-90; D-81 first put them on each user's Profile)
+- [x] When set: **Infra-node ↗** and **Orchestra-node ↗** in the sidebar (new tab, `noopener`), **Open in infra-node** on a host's page, and **Add to infra-node** on a tunnel whose source is the server's own host. As built (D-89): the server cannot tell which host is its own, so **Add to infra-node** is on every tunnel the person may change when the Infra-node address is set (the form is only filled in, nothing is sent); the addresses are two rows of the `settings` table, saved by `PUT /api/settings/links` (admin), and ride along in `GET /api/me` for every user
+- [x] Audit: `dashboard_links`
 
-**Done when:** stopping an agent opens *host offline* after 5 minutes, a Telegram message reaches the linked users who may see that host and nobody else, and starting it again resolves the alert with a second message; filling a disk past 90% opens *disk full*; an acked alert is not sent again; a muted host sends nothing while muted; a viewer of another group sees neither the alert nor the message; the bot token never appears in an API answer or the audit log; the Overview is the first page after login and shows the alert; with an Infra-node URL in the Profile, the sidebar link and **Open in infra-node** open it in a new tab, and a URL that is not `https://` is refused.
+**Done when:** stopping an agent opens *host offline* after 5 minutes, a Telegram message reaches the linked users who may see that host and nobody else, and starting it again resolves the alert with a second message; filling a disk past 90% opens *disk full*; an acked alert is not sent again; a muted host sends nothing while muted; a viewer of another group sees neither the alert nor the message; the bot token never appears in an API answer or the audit log; the Overview is the first page after login and shows the alert; with an Infra-node URL set by an admin in Settings, every user's sidebar link and **Open in infra-node** open it in a new tab, and a URL that is not `https://` is refused.
 
 Not in M15: graphs or history of metrics (Netdata or Grafana do that: a link, like D-72), alert rules written by users, e-mail, Slack or webhooks, Telegram commands beyond `/start`, a container that stopped (the heartbeat does not carry containers), a group chat for a team, an alert for a **new port open to the network** (the listeners of M14 would allow it; held back for now, 2026-12-03).
 
@@ -322,7 +322,7 @@ To be chosen later by the project owner: shell and file manager on Windows, RDP 
 From the CI/CD discussion (D-83, 2026-12-03). CI/CD, releases and code security stay in GitHub and in a separate app, `factory-node` (OD-25). headnode may later add:
 - **Deployments**: one page that groups every host's containers by image, with the revision each host runs (from the image labels). It needs a short container list in the heartbeat.
 - **Builds**: read-only polling of the GitHub Actions runs of the repositories an admin lists. It adds a *build failed* alert for admins only, and a small card on the Overview.
-- A third **Other dashboards** link on the Profile, **Factory-node**, once that app exists.
+- A third **Other dashboards** link in Settings, **Factory-node**, once that app exists.
 
 Self-hosted runners need nothing new: pin `actions.runner.*` as Watched (M16) and M15 alerts on it.
 

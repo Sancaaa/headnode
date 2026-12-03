@@ -117,6 +117,11 @@ var migrations = []string{
 	// M15 Part 3 (D-81, D-89): each person's links to the other dashboards. Empty = none.
 	`ALTER TABLE users ADD COLUMN infra_url TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN orchestra_url TEXT NOT NULL DEFAULT '';`,
+	// M15 Part 3b (D-90): the two addresses are the same for everybody and live in `settings`,
+	// not per user, so the two columns above go. (The entry above stays: a database that
+	// already ran it must still count the same.)
+	`ALTER TABLE users DROP COLUMN infra_url;
+	ALTER TABLE users DROP COLUMN orchestra_url;`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a
