@@ -63,7 +63,7 @@ const ICON_PLAY = 'M5 3.5l7.5 4.5L5 12.5z';
 const ICON_STOP = 'M4.5 4.5h7v7h-7z';
 const ICON_MORE_V = 'M8 3.2v1M8 7.5v1M8 11.8v1';
 const ICON_DOWN = 'M8 3v10M4.5 9.5L8 13l3.5-3.5';
-const ICON_TUNNEL = 'M3.5 3.5v9M12.5 3.5v9M3.5 8h9';
+const ICON_TUNNEL = 'M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3'; // ⇄: traffic both ways
 const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
 
 function button(label, className, onClick) {
