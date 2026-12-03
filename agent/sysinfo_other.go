@@ -16,3 +16,7 @@ func readHostInfo() (protocol.Hello, error) {
 func readHeartbeat(prev cpuTimes) (protocol.Heartbeat, cpuTimes, error) {
 	return protocol.Heartbeat{}, prev, errUnsupported
 }
+
+func readListeners() []protocol.Listener {
+	return nil
+}

@@ -4,7 +4,7 @@ Each milestone is a **vertical slice**: it ends with a demo that runs end to end
 
 Feature codes (`A1`, `B2`, …) refer to the MeshCentral feature list chosen at the start of the project.
 
-**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). No milestone is active now. What may come next is in "After the MVP" at the end.
+**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). No milestone is active now. **M14 (tunnels between hosts, D-77 to D-79), M15 (alerts, Telegram and the Overview, D-80 and D-81) and M16 (systemd services, D-82) are planned** (2026-12-03): their design is fixed below, in that order, and each becomes the active milestone when the owner starts it. What may come next is in "After the MVP" at the end.
 
 ---
 
@@ -213,7 +213,117 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 
 Not in M13: Windows, `doas`, run-as for tunnels or VNC, letting group operators use it, per-account permissions, choosing accounts from the dashboard (the list belongs to root on the host).
 
+## M14 — Tunnels between hosts, managed from the dashboard (D-77, D-78, D-79) · planned
+The idea: today a tunnel needs `hnctl forward` running on a laptop, and the dashboard cannot see it. In M14 a tunnel can also go **from one host to another** (`web-01:8080 → db-01:5432`): the source host listens on its own loopback, the destination host dials its own loopback, and the server joins each connection with the relay that exists. Such a tunnel is **created with a button**, **stored** in the database, comes back by itself when both hosts are online, and is listed, stopped and deleted on a **Tunnels** page. A PC that should be a tunnel end is enrolled as a host (the Windows one has its tray); `hnctl` stays as it is, for computers that are not hosts. The person at a host can always stop the tunnels on it: the tray's **Close all tunnels** on Windows, `sudo headnode tunnels stop` on Linux.
+
+**Part 1: agent and protocol**
+- [x] `listen` session: the agent listens on `127.0.0.1:PORT` (loopback only, D-35), port 1-65535, and closes with the operating system's reason when it cannot (`"bind: address already in use"`, `"bind: permission denied"` below 1024 for a non-root agent; the words are the system's, so Windows says its own); the session lives as long as the listener
+- [x] For every accepted connection the agent sends `{"type":"incoming","conn":N}` on the `listen` session and keeps the connection at most 15 seconds, waiting for its `rconn`
+- [x] `rconn` session (params `{"listener":"s_…","conn":N}`): the agent hands that accepted connection to the session and copies bytes both ways, like `tunnel`; an unknown or expired `conn` closes with a reason
+- [x] The destination side is the existing `tunnel` session, unchanged (loopback only); the copy loop moved out of `runTunnel` into `pipe`, which `rconn` shares
+- [x] Limits in the agent: at most 64 connections at once per listener (more are accepted and closed at once), at most 20 listeners per host
+- [x] **Listeners** in the heartbeat (`listeners`: `[{"proto":"tcp","addr":"127.0.0.1","port":5432,"name":"postgres"}]`): every TCP port in the listening state and every bound UDP port, on **every** address, sorted by port, at most 200; the agent's own tunnel listeners are marked `"tunnel":true`. Linux reads `/proc/net/tcp`, `tcp6`, `udp` and `udp6`; the process name comes from `/proc/<pid>/fd` and is left empty where the agent's account may not look (another account's process, D-48). Windows calls `GetExtendedTcpTable` and `GetExtendedUdpTable` from `iphlpapi.dll` through `golang.org/x/sys/windows`, which the agent already uses (no new dependency), and takes the names from the process list. Until Part 2 the server drops `listeners` from the heartbeat it hands out, so viewers never see them
+- [x] **Open point for Part 3 (decided in Part 3, D-85: the narrower claim, no Docker label):** this item first said `name` is `docker-proxy` for a port Docker publishes, but `docker-proxy` runs as root and a non-root agent cannot look at it (D-48), so its port is listed **without a name**. Part 3's *Network (Docker)* label and the Done-when line about it need another way to tell (for example the published ports of the Docker session's `containers`) or a narrower claim; decide when Part 3 starts
+- [x] Windows and Linux; the agent is 0.14.0 (the server's check of that version is in Part 2: a version, not a guess, the lesson of D-75)
+- [x] `docs/protocol.md` §3 (heartbeat) and §4 gain `listen`, `rconn` and `listeners` in the same commit
+
+**Part 2: server**
+- [x] Table `tunnels`: `id`, `created_by`, `src_agent_id`, `src_port`, `dst_agent_id`, `dst_port`, `state` (`enabled` / `stopped_at_host` / `disabled`), `reason`, `note` (optional, at most 100 characters, no control characters: what the tunnel is for, like `ssh for infra-node`), `expires_at` (null = never), `created_at`; a migration (D-30)
+- [x] A tunnel is brought up whenever it is `enabled`, not expired and both hosts are online with 0.14.0 or later: the server opens `listen` on the source and plays the client side itself (as it plays the browser for `download`); for each `incoming` it opens `rconn` on the source and `tunnel` on the destination and pairs them in the relay
+- [x] Live status, in memory: `active` (with the number of open connections), `waiting for <host>`, `error: <agent's reason>` (tried again after a minute), `stopped at the host`, `disabled: <reason>`, `expired`
+- [x] Permission (D-77): the creator needs the role of a shell on **both** hosts, checked when the tunnel is created, every time it is brought up and for every connection; a lost role, a disabled or deleted user, or a deleted host sets `disabled` with the reason, and the tunnel stays down until it is enabled again by someone allowed
+- [x] `GET /api/tunnels[?host=ID]`, `POST /api/tunnels` `{src_host, src_port, dst_host, dst_port, expires_in, note}`, `PATCH /api/tunnels/{id}` `{note}`, `DELETE /api/tunnels/{id}`, `POST /api/tunnels/{id}/enable`: the creator and admins may change a tunnel; anyone who may open a shell on one of its two hosts may see it; Origin checks as usual
+- [x] The rows of `hnctl forward` (sessions of kind `tunnel` with a bearer token) are listed too, grouped by login session, host and target, as "This computer (hnctl)"; closing one ends its open connections only (hnctl keeps listening: revoking the login on the Profile page is what stops it, D-69). As built (D-84): they come in the `forwards` key of `GET /api/tunnels`, and closing a group is `DELETE /api/tunnels/forwards?login=&host=&target=`
+- [x] `listeners` is kept in memory with the heartbeat and given in the host object only to users who may open a shell on that host (it says which services run there); as built, the key is **absent** (not `null`) for everyone else, for an older agent and for an offline host
+- [x] For each listener the server adds `reach`, worked out from the address: `host` (`127.0.0.0/8`, `::1`), `network` (`0.0.0.0`, `::`) or `address` (bound to one address of the host only); a TCP listener with `host` or `network` is one a tunnel can reach
+- [x] Control message `tunnel_stop` from an agent (the tray or the Linux command): every tunnel with that host as an end becomes `stopped_at_host` (D-78)
+- [x] Audit by tunnel, not by connection (D-79): `tunnel_create`, `tunnel_delete`, `tunnel_enable`, `tunnel_stop_host`, `tunnel_disable` (with the reason) and `tunnel_down` (how long it was up and how many connections it carried)
+- [x] `src` and `dst` must be two different hosts; at most 20 tunnels per source host (the agent's own limit, checked first by the server)
+
+**Part 3: dashboard**
+- [x] **Tunnels** in the sidebar: **every tunnel headnode manages** (the stored tunnels between hosts the user may see), with **Add tunnel** (the page's one primary button) opening the dialog below; one table (`source → destination` with the note, created by, connections, state, since, actions), a count pill ("5 tunnels · 3 active"), the page asks every 5 seconds while it is open
+- [x] Under it, a separate section **hnctl forwards**: the `hnctl forward` connections open right now, grouped by login, host and target; they are not managed by headnode (the listener is on a laptop), so they show only while they carry a connection, and the section is hidden when empty
+- [x] Host page tabs in this order: **Overview · Network · Tunnels · Terminal · Files · Screen · Docker · Services** (and Proxmox, a link, last as in D-72); each tab still shows only where it applies
+- [x] A **Tunnels** tab on the host page with the tunnels that touch that host and **Add tunnel** with this host filled in, and a **Tunnel** button among the Hosts row's actions (online hosts with agent 0.14.0 or later that the user may open a shell on): it opens the Add tunnel dialog right on the Hosts page, with that host filled in as the destination, and the dialog's ⇄ swaps it to the source; it is a sixth button next to Files, Shell, VNC, Docker and Proxmox, not hidden in a menu (owner's choice, 2026-12-03)
+- [x] **Add tunnel** dialog: a **Source** cell and a **Destination** cell (host drop-down and port; the address is always `127.0.0.1` and is shown, not asked), with a **⇄** button between them that swaps the two cells; opened from a host it starts with that host as the destination, opened from the Tunnels page both are empty; hosts older than 0.14.0 are listed but greyed out, with "update the agent"
+- [x] The source drop-down also offers **This computer (hnctl)**: then the dialog shows the `hnctl forward …` command and a Copy button instead of **Create** (hnctl itself does not change); it is never offered as a destination
+- [x] A **Network** tab on the host page (anyone who may open a terminal there), drawn once per visit with a **Refresh** button (like Docker; the Overview is redrawn every 2 seconds, which a table with buttons cannot be): **Addresses** (LAN and WAN, also still on the Overview) and **Listening ports** with a filter **All · Network · Host only**: port, protocol, address, process, **Reachable from** (*Host only*, *Network* in the warning colour or *Only <address>*), and **Tunnel to it** for a TCP port a tunnel can reach, which opens the Add tunnel dialog with this host and port as the destination; the agent's own tunnel listeners are tagged "headnode tunnel". No firewall rules (they need root) and no claim about the internet: *Network* means reachable from the host's networks, which a router or a cloud firewall may still block
+- [x] **Port suggestions**: once a host is chosen in a cell, its port box offers that host's TCP listeners that a tunnel can reach (`5432 postgres`, `22`), and typing any other port still works; in the source cell, ports already in use are marked so a clash is seen before Create (as built: the source cell offers no list, and says "Port N on host is in use…" under the cell as soon as the port is typed)
+- [x] **Expires** in the dialog: 1 hour, 8 hours (default), 1 day, 7 days, never
+- [x] **Note** in the dialog (optional, one line), shown muted under the tunnel in the table and editable from the row (creator and admins)
+- [x] Actions per row: **Delete** (confirmed, names both ends), **Enable** for a stopped or disabled tunnel
+
+**Part 4: stop at the host (D-78)**
+- [x] Windows: the agent writes its tunnels to `HKLM\SOFTWARE\headnode`, value `Tunnels` (one line each: `127.0.0.1:8080 → db-01:5432`), next to `Status` (D-63); the tray shows the list and **Close all tunnels**, which sends the new control code `131`; the agent closes them and sends `tunnel_stop`. As built (D-86): the list has up to five rows above the item (a tray menu cannot grow once it is up), and only the tunnels that **start** at the host are in it; Close all tunnels is always there, because it also ends tunnels that end at the host
+- [x] Linux: `headnode tunnels` lists them (the agent writes the same lines to `/run/headnode-agent/tunnels`, a `RuntimeDirectory` of its unit), `sudo headnode tunnels stop` signals the service (`SIGUSR1`) to do what control code `131` does. As built: listing needs no root, and a unit from before M14 has no folder until `service install` is run again
+- [x] A tunnel stopped at a host never comes back by itself; the dashboard shows "stopped at <host>" and only **Enable** brings it back. As built (D-86): the stop is sent ahead of the next heartbeat, stays pending while the connection is down, and a `listen` is refused until it has been sent
+
+**Docs and release**
+- [x] `docs/protocol.md` (§3 `tunnel_stop`, §4 `listen` and `rconn`, §1 the `/api/tunnels` routes and audit actions), `docs/architecture.md` (§4 kinds of session, §6 the table, §7 what a tunnel between hosts reaches), `docs/windows.md` (the tray menu, and that operators of the host's group can make it listen), `docs/deploy.md` (traffic goes through the VPS)
+- [x] The agent is 0.14.0, so the Hosts page offers the update (M10)
+
+**Done when:** with two Linux hosts and a Windows host online: a tunnel `web-01:15432 → db-01:5432` made from web-01's Tunnel action carries `psql -h 127.0.0.1 -p 15432` on web-01; it shows `active` with its connection count on the Tunnels page and on both hosts' Tunnels tab, and a running `hnctl forward` shows under **hnctl forwards**, not among the managed tunnels; the host page's tabs are in the order Overview, Network, Tunnels, Terminal, Files, Screen, Docker, Services; the server restarted, it comes back by itself; db-01 stopped, it says "waiting for db-01" and comes back when db-01 does; a tunnel to a port that is in use on the source says the agent's reason; a viewer cannot see the Tunnel action and gets 403 from the API; removing the creator's operator role on db-01 disables the tunnel with that reason, and it does not come back until enabled; **Close all tunnels** in the Windows tray and `sudo headnode tunnels stop` on Linux stop every tunnel of that host, the dashboard says "stopped at <host>", and they stay down until **Enable**; a 1-hour tunnel is `expired` after an hour; the swap button turns `web-01 → db-01` into `db-01 → web-01`; choosing db-01 as the destination offers `5432` in its port box, and choosing a source port that is already in use there is marked before Create; db-01's Network tab lists `5432` as *Host only* and `22` as *Network*, and **Tunnel to it** on `5432` opens the dialog with db-01:5432 as the destination; choosing "This computer (hnctl)" shows the `hnctl forward` command, and running it makes the row appear under that name; a host older than 0.14.0 is greyed out in the dialog; the audit log has one line per create, delete, stop, disable and down, and none per connection.
+
+Not in M14: targets other than the host's own loopback (D-35 stays), listening on anything but `127.0.0.1`, UDP, SOCKS (`ssh -D`), `hnctl reverse` and `hnctl` as a device that the dashboard drives, closing one tunnel at a time from the tray, traffic counters, a tunnel with the same host at both ends.
+
+## M15 — Alerts, Telegram, and the Overview page (D-80, D-81) · planned
+The idea: the dashboard only helps when it is open. In M15 the server watches what the agents already send (D-02's heartbeat, the tunnels of M14), opens an **alert** when something is wrong, closes it when it is right again, and tells the people who may see that host on **Telegram**. The first page after login becomes an **Overview** whose main content is the open alerts. No agent change: everything is decided on the server.
+
+**Alerts (server)**
+- [ ] Rules, fixed in code with thresholds an admin can change in **Settings**: *host offline* (no control connection for 5 minutes), *disk full* (system disk ≥ 90%), *memory full* (≥ 95% for 10 minutes), *tunnel down* (an enabled tunnel of M14 not active for 5 minutes, with its reason), *agent outdated* (info only: shown, never sent)
+- [ ] An alert is one row per rule, host and subject while it is open (no duplicates): `alerts` table with `rule`, `agent_id`, `subject`, `severity` (`critical` / `warning` / `info`), `opened_at`, `resolved_at`, `acked_by`, `acked_at`; it **resolves by itself** when the condition is gone
+- [ ] Rules are checked on every heartbeat and every 30 seconds (an offline host sends nothing)
+- [ ] **Ack** (anyone who may see the host): the alert stays open until it resolves, but is not sent again and is shown muted
+- [ ] **Mute host** for 1 h, 8 h, 24 h (operators of the host, admins): nothing about that host is sent while muted, for maintenance; alerts are still recorded
+- [ ] `GET /api/alerts` (open ones, and the last 7 days with `?all=1`), `POST /api/alerts/{id}/ack`, `PUT /api/hosts/{id}/mute` `{until}` / `DELETE`; a user sees alerts only for hosts they may see
+- [ ] Audit: `alert_ack`, `host_mute`, `host_unmute`, `alert_settings`
+
+**Telegram**
+- [ ] **Settings → Telegram** (admin): the bot token, write-only (stored in the data folder as a `0600` file, never in an API answer, a log or the audit), **Test**
+- [ ] **Profile → Telegram** (every user): **Connect Telegram** shows `t.me/<bot>?start=<code>` (a random one-time code, valid 10 minutes); the user presses Start in Telegram, the server sees `/start <code>` and links that chat to the user; **Disconnect**
+- [ ] The server reads Telegram with **long polling** (`getUpdates`), outbound only: no webhook, no new public endpoint; it reads only `/start <code>` and ignores every other message
+- [ ] A message when an alert opens and when it resolves, to every linked user who may see the host and is not disabled, unless acked or the host is muted; plain text with a link to the host's page
+- [ ] Audit: `telegram_link`, `telegram_unlink`, `telegram_token_set`
+
+**Overview page**
+- [ ] The page after login (the Hosts page stays in the sidebar): counts (hosts online, open alerts, agents outdated, tunnels active), **Active alerts** with Ack and Mute, a compact **Hosts** grid (status, CPU, RAM, disk, the value that triggered an alert in its colour), **Recent activity** for admins (the last audit lines), and the **Telegram** card (connected or **Connect Telegram**)
+- [ ] It asks every 5 seconds while it is open
+
+**Links to the other dashboards (D-81, OD-23)**
+- [ ] **Profile → Other dashboards** (every user): **Infra-node URL** and **Orchestra-node URL**, each `https://` only, at most 2048 bytes, empty to hide
+- [ ] When set: **Infra-node ↗** and **Orchestra-node ↗** in the sidebar (new tab, `noopener`), **Open in infra-node** on a host's page, and **Add to infra-node** on a tunnel whose source is the server's own host
+- [ ] Audit: `profile_links`
+
+**Done when:** stopping an agent opens *host offline* after 5 minutes, a Telegram message reaches the linked users who may see that host and nobody else, and starting it again resolves the alert with a second message; filling a disk past 90% opens *disk full*; an acked alert is not sent again; a muted host sends nothing while muted; a viewer of another group sees neither the alert nor the message; the bot token never appears in an API answer or the audit log; the Overview is the first page after login and shows the alert; with an Infra-node URL in the Profile, the sidebar link and **Open in infra-node** open it in a new tab, and a URL that is not `https://` is refused.
+
+Not in M15: graphs or history of metrics (Netdata or Grafana do that: a link, like D-72), alert rules written by users, e-mail, Slack or webhooks, Telegram commands beyond `/start`, a container that stopped (the heartbeat does not carry containers), a group chat for a team, an alert for a **new port open to the network** (the listeners of M14 would allow it; held back for now, 2026-12-03).
+
+## M16 — systemd services on a host (D-82) · planned
+The idea: a **Services** tab that shows a Linux host's systemd services, with a short **Watched** list per host that M15 turns into alerts. Read-only, unless the agent runs as root.
+
+- [ ] `services` session (like `docker`, the role of a shell): `list` (services only: `systemctl list-units --type=service --all` and the unit files, with separate arguments, never a shell), `status` (`systemctl show` of one unit: state, since, main PID, memory, the unit file's path) and `logs` (`journalctl -u <unit> -n 200 --no-pager`); unit names checked against a strict pattern before they reach `systemctl`
+- [ ] `start`, `stop`, `restart` **only when the agent runs as root** (`user` is `root` in its `hello`); otherwise the agent refuses them and the tab has no such buttons, with one line saying why
+- [ ] When the agent's account cannot read the system journal, `logs` says so and how to fix it (`sudo usermod -aG systemd-journal <user>`, then restart the agent)
+- [ ] **Watched** services per host (operators and admins): a table on the server; the server sends the list to the agent (`watch_set`, a new control message) and the heartbeat carries their states (`units`: name → `active` / `failed` / `inactive` / …)
+- [ ] M15 rule *watched service down*: a watched service not `active` for 1 minute (warning)
+- [ ] The tab: **Watched** (the default, with every failed service added even if not watched), **Failed**, **Running**, **All**, and a search box; template units are hidden; a **pin** on each row adds it to or removes it from Watched
+- [ ] Every start, stop and restart is audited as `service_<op>` with the unit, refused ones included; pin and unpin as `service_watch` / `service_unwatch`
+- [ ] Linux only; the agent is 0.15.0 (M14's is 0.14.0); the tab is shown for hosts whose agent says so in `hello`
+
+**Done when:** on a Linux host the tab lists its services and opens on Watched; pinning `caddy` and stopping it by hand opens *watched service down* in M15 and a Telegram message; its logs show, or the journal hint when the agent may not read them; on a host whose agent is root, Restart works and is audited, and on a host whose agent is not, there is no Restart and the API refuses it; a viewer cannot open the tab.
+
+Not in M16: Windows services, editing unit files, enabling or disabling units at boot, timers and sockets, restart for a non-root agent (through sudo: a sudoers rule like D-74's would be its own decision).
+
 ---
 
 ## After the MVP (not scheduled)
-To be chosen later by the project owner: shell and file manager on Windows, RDP in the browser, one-click agent update from the dashboard (A3, see D-66 for what it needs first), 2FA (C3, its settings would live on the Profile page of M11), profile picture upload (D-69), session recording (C6), Telegram notifications (D2), HTTP web relay (B7), bulk commands (B8), CCTV (B15).
+To be chosen later by the project owner: shell and file manager on Windows, RDP in the browser, one-click agent update from the dashboard (A3, see D-66 for what it needs first), profile picture upload (D-69), session recording (C6), HTTP web relay (B7), CCTV (B15). 2FA (C3) is done: mandatory TOTP, D-71. Telegram notifications (D2) became M15. Bulk commands (B8) are left to `infra-node` (OD-23), and Wake-on-LAN was considered and dropped (2026-12-03).
+
+From the CI/CD discussion (D-83, 2026-12-03). CI/CD, releases and code security stay in GitHub and in a separate app, `factory-node` (OD-25). headnode may later add:
+- **Deployments**: one page that groups every host's containers by image, with the revision each host runs (from the image labels). It needs a short container list in the heartbeat.
+- **Builds**: read-only polling of the GitHub Actions runs of the repositories an admin lists. It adds a *build failed* alert for admins only, and a small card on the Overview.
+- A third **Other dashboards** link on the Profile, **Factory-node**, once that app exists.
+
+Self-hosted runners need nothing new: pin `actions.runner.*` as Watched (M16) and M15 alerts on it.
+
+From the backup discussion (OD-27, 2026-12-03). Backups run on each host with a ready-made tool installed by `infra-node`, and headnode watches them: pin the backup service as Watched (M16) and M15 alerts when it fails. headnode may later add a *stale* rule: for a Watched unit started by a timer, the agent reports when it last finished successfully, and the server alerts when that is older than N hours (26 hours for a daily backup). That catches a backup that never runs. Also possible: replace the "stop the service" step of the deploy checklist with `sqlite3 headnode.db ".backup <file>"`.

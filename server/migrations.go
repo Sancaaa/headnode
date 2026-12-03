@@ -53,6 +53,23 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0`,
+
+	// M14: tunnels between two hosts (D-77). No foreign keys, like audit_log: a tunnel whose
+	// creator or host is gone must stay as a row, set to 'disabled' with the reason, instead
+	// of vanishing with it. expires_at is NULL for "never".
+	`CREATE TABLE tunnels (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		created_by   INTEGER NOT NULL,
+		src_agent_id TEXT NOT NULL,
+		src_port     INTEGER NOT NULL,
+		dst_agent_id TEXT NOT NULL,
+		dst_port     INTEGER NOT NULL,
+		state        TEXT NOT NULL CHECK (state IN ('enabled', 'stopped_at_host', 'disabled')),
+		reason       TEXT NOT NULL DEFAULT '',
+		note         TEXT NOT NULL DEFAULT '',
+		expires_at   INTEGER,
+		created_at   INTEGER NOT NULL
+	)`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a

@@ -63,6 +63,30 @@ func TestSetVNC(t *testing.T) {
 	}
 }
 
+// D-77: the ports a host listens on say which services run there, so the host list, which
+// viewers see, never carries them (M14 gives them to people who may open a shell, later).
+func TestListenersAreNotInTheHostList(t *testing.T) {
+	w := newPermWorld(t)
+	web := w.hosts["web-01"]
+	control := connectAgent(t, w.s, w.srv, web, w.secrets["web-01"])
+	sendMessage(t, control, protocol.TypeHeartbeat, protocol.Heartbeat{
+		Listeners: []protocol.Listener{{Proto: "tcp", Addr: "127.0.0.1", Port: 5432, Name: "secretdb"}},
+	})
+	waitFor(t, "the heartbeat", func() bool { _, hb := w.s.agents.status(web); return hb != nil })
+
+	for _, path := range []string{"/api/hosts", "/api/hosts/" + web} {
+		resp, err := w.clients["bob"].Get(w.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if strings.Contains(string(body), "secretdb") {
+			t.Errorf("GET %s shows the listening ports to a viewer", path)
+		}
+	}
+}
+
 // D-64: the VNC password the agent reports reaches only someone who may open the
 // screen, with the tunnel, and never the host list, which viewers see too.
 func TestVNCPasswordGoesOnlyWithTheTunnel(t *testing.T) {

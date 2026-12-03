@@ -50,8 +50,9 @@ type session struct {
 	mu          sync.Mutex
 	browserSeen bool // each side may attach once: an id is single-use
 	agentSeen   bool
-	paired      bool // both sides arrived, the relay is running
-	expired     bool // nobody paired it in time
+	paired      bool   // both sides arrived, the relay is running
+	expired     bool   // nobody paired it in time
+	target      string // tunnel sessions: the loopback address on the host, for the list of hnctl forwards (D-77)
 }
 
 // finishedKeepFor is how long the owner of an ended files or docker session is
@@ -179,9 +180,12 @@ func (t *sessionTable) endWebSession(webTokenHash string) int {
 }
 
 // endOtherWebSessions ends every session of userID except those belonging to exceptTokenHash.
+// A session with no login at all (webTokenHash is empty) is one the server opened for a stored
+// tunnel (D-77): it belongs to the tunnel, not to a browser or a token, so signing out
+// elsewhere leaves it alone.
 func (t *sessionTable) endOtherWebSessions(userID int64, exceptTokenHash string) int {
 	return t.endWhere(func(sess *session) bool {
-		return sess.userID == userID && sess.webTokenHash != exceptTokenHash
+		return sess.userID == userID && sess.webTokenHash != "" && sess.webTokenHash != exceptTokenHash
 	})
 }
 
@@ -201,12 +205,17 @@ func (s *Server) endUnauthorized(match func(*session) bool) {
 	}
 }
 
+// The two below are called when a role or a host changes, which is also what can make a
+// stored tunnel's creator lose the right to it: the tunnels are looked at now, not at the next tick.
+
 func (s *Server) endUnauthorizedForUser(userID int64) {
 	s.endUnauthorized(func(sess *session) bool { return sess.userID == userID })
+	s.tunnels.kick()
 }
 
 func (s *Server) endUnauthorizedForHost(hostID string) {
 	s.endUnauthorized(func(sess *session) bool { return sess.agentID == hostID })
+	s.tunnels.kick()
 }
 
 func (t *sessionTable) get(id string) *session {
@@ -275,6 +284,19 @@ func (sess *session) claimAgent() bool {
 	}
 	sess.agentSeen = true
 	return true
+}
+
+func (sess *session) setTarget(target string) {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	sess.target = target
+}
+
+// tunnelInfo is a tunnel session's target and whether its two sides are joined.
+func (sess *session) tunnelInfo() (target string, paired bool) {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.target, sess.paired
 }
 
 // tryPair says "both sides are here, start". It fails if the countdown ran out
@@ -476,6 +498,9 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		internalError(w, "create session", err)
 		return
+	}
+	if sess.kind == protocol.KindTunnel {
+		sess.setTarget(tunnelTarget) // so an `hnctl forward` shows in the Tunnels page while it carries a connection (D-77)
 	}
 	err = s.agents.send(hostID, protocol.TypeOpen, protocol.Open{SessionID: sess.id, Kind: sess.kind, Params: params})
 	if errors.Is(err, errAgentOffline) {

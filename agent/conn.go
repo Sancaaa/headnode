@@ -42,8 +42,13 @@ import (
 // there but not readable from one that is gone (`unreadable_files`). 0.13.4 lets a sudo
 // account be added when the agent's own account may use sudo too (D-76), in `headnode add` and
 // when the agent starts: without the new number the dashboard says "up to date" and a host
-// keeps refusing it.
-const Version = "0.13.4"
+// keeps refusing it. 0.14.0 adds the `listen` and `rconn` sessions, the source end of a
+// tunnel between two hosts, and the `listeners` of the heartbeat (D-77): an older agent
+// answers "unsupported session kind", so the server only uses them with this version or later.
+// The same 0.14.0 lets a person at the host close all tunnels (`tunnel_stop`, the tray's
+// Close all tunnels, `sudo headnode tunnels stop`, D-78): it has not shipped yet, so it needs
+// no number of its own.
+const Version = "0.14.0"
 
 const (
 	heartbeatInterval = 20 * time.Second
@@ -73,8 +78,10 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// Before the first connection, so before any file session can start (D-62).
 	secretFile = cfg.Path
-	setupRunAs(cfg.RunAs) // once: the unit's list, checked and probed, before the first hello (D-73)
+	setupRunAs(cfg.RunAs)        // once: the unit's list, checked and probed, before the first hello (D-73)
 	startLatestWatcher(ctx, cfg) // Windows: the newest version, for the tray icon's Update item (D-68)
+	publishTunnels()             // an empty list: whatever an earlier run left behind is no longer true
+	watchTunnelSignal(ctx)       // Linux: `sudo headnode tunnels stop` arrives as a signal (D-78)
 
 	attempt := 0
 	for {
@@ -214,6 +221,12 @@ func heartbeatLoop(ctx context.Context, cfg Config, conn *websocket.Conn) error 
 	var prevCPU cpuTimes
 	var vnc vncProbe
 	for {
+		// A person at the host closed the tunnels (D-78): the server must hear it before it
+		// looks at the listeners again, so it goes out ahead of the heartbeat. If the write
+		// fails it stays pending and the next connection sends it.
+		if err := sendPendingTunnelStop(connCtx, conn); err != nil {
+			return err
+		}
 		hb, cur, err := readHeartbeat(prevCPU)
 		if err != nil {
 			return fmt.Errorf("read system info: %w", err)
@@ -225,6 +238,7 @@ func heartbeatLoop(ctx context.Context, cfg Config, conn *websocket.Conn) error 
 			hb.VNCPassword = vncPassword() // for the server alone, never shown in a host list (D-64)
 		}
 		hb.Docker = dockerStatusAt(dockerSocket) // a /_ping with a one-second limit, so the Docker tab only exists where it can work (D-70)
+		hb.Listeners = collectListeners()        // the ports this host listens on, for the Network tab and the tunnel dialog (D-77)
 		if err := send(connCtx, conn, protocol.TypeHeartbeat, hb); err != nil {
 			return err
 		}
@@ -239,6 +253,9 @@ func heartbeatLoop(ctx context.Context, cfg Config, conn *websocket.Conn) error 
 		case <-ticker.C:
 		case <-kick:
 			vnc.at = time.Time{} // look again now, the whole point is to see what just changed
+		case <-tunnelStopWake:
+			// Round again: the stop goes out at the top, and the heartbeat after it no longer
+			// lists the listeners that were just closed.
 		}
 	}
 }
@@ -276,14 +293,14 @@ func readCommands(connCtx, agentCtx context.Context, cfg Config, conn *websocket
 			// A transfer can take minutes, so it gets its own goroutine like a
 			// session does. It reports on this connection when it is done.
 			go runFetch(agentCtx, cfg, conn, fetch)
-			case protocol.TypeVNCSet:
-				var set protocol.VNCSet
-				if err := json.Unmarshal(env.Data, &set); err != nil {
-					slog.Warn("bad vnc_set message", "err", err)
-					continue
-				}
-				// Stopping a service can take seconds: not on the reading goroutine.
-				go runVNCSet(set, nudge)
+		case protocol.TypeVNCSet:
+			var set protocol.VNCSet
+			if err := json.Unmarshal(env.Data, &set); err != nil {
+				slog.Warn("bad vnc_set message", "err", err)
+				continue
+			}
+			// Stopping a service can take seconds: not on the reading goroutine.
+			go runVNCSet(set, nudge)
 		default:
 			slog.Warn("unknown message from the server", "type", env.Type)
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -47,8 +48,33 @@ type host struct {
 	// The latest heartbeat. nil when the host is offline, so the page never
 	// shows old numbers as if they were live.
 	Heartbeat *protocol.Heartbeat `json:"heartbeat"`
+	// The ports the host listens on (M14, D-77). Only for a user who may open a shell on the
+	// host (they say which services run there), and only while it is online; absent otherwise.
+	Listeners []hostListener `json:"listeners,omitempty"`
 	// The agent's last hello. nil until the first hello arrives.
 	Info *protocol.Hello `json:"info"`
+}
+
+// hostListener is a listening port with what can reach it, worked out here so that the page
+// does not need to know what an address means: "host" (loopback only, so a tunnel can
+// still be made to it), "network" (every address), or "address" (one particular one).
+type hostListener struct {
+	protocol.Listener
+	Reach string `json:"reach"`
+}
+
+func reachOf(addr string) string {
+	ip, err := netip.ParseAddr(addr)
+	switch {
+	case err != nil:
+		return "address" // unknown form: the safe reading is that it is not loopback-only
+	case ip.IsLoopback():
+		return "host"
+	case ip.IsUnspecified():
+		return "network"
+	default:
+		return "address"
+	}
 }
 
 const hostQuery = `
@@ -250,6 +276,7 @@ func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
 	// because they run on separate connections from the agent's control socket.
 	s.agents.disconnect(h.ID)
 	s.sessions.endHost(h.ID)
+	s.tunnels.kick() // a tunnel that ended at this host is disabled now, not at the next tick
 
 	s.audit(currentUser(r).ID, h.ID, "host_delete", "name="+h.Name)
 	w.WriteHeader(http.StatusNoContent)
@@ -339,6 +366,11 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 			}
 		}
 		h.Online, h.Heartbeat = s.agents.status(h.ID)
+		if h.Online && h.CanShell {
+			for _, l := range s.agents.listeners(h.ID) {
+				h.Listeners = append(h.Listeners, hostListener{Listener: l, Reach: reachOf(l.Addr)})
+			}
+		}
 		if latest != "" && protocol.VersionOlder(h.Version, latest) {
 			h.UpdateAvailable = true
 			h.LatestVersion = latest

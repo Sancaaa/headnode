@@ -30,6 +30,23 @@ func trayView(running, connected bool) (status string, blue bool) {
 	}
 }
 
+// ------------------------------------------------------- the tunnels that start here
+
+// trayTunnelSlots is how many tunnels the menu lists. A menu item cannot be added or removed
+// once the icon is up (it can only be hidden), so the rows are made at the start and filled.
+const trayTunnelSlots = 5
+
+// trayTunnelRows is what the menu says about the tunnels that start at this host (D-78): one
+// row per tunnel, at most slots, and when there are more the last row says how many were left
+// out. The result has at most slots rows; the icon hides the ones it does not need.
+func trayTunnelRows(lines []string, slots int) []string {
+	if len(lines) <= slots {
+		return lines
+	}
+	rows := append([]string{}, lines[:slots-1]...)
+	return append(rows, "…and "+strconv.Itoa(len(lines)-(slots-1))+" more")
+}
+
 // --------------------------------------------------------- the connection status file
 
 // statusStaleAfter is how old the agent's status may be before the icon stops

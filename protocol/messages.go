@@ -169,6 +169,62 @@ func ParseTunnelTarget(target string) (string, error) {
 	return net.JoinHostPort(host, portText), nil
 }
 
+// ---------------------------------------------------------------- Tunnels between hosts (M14, D-77)
+
+// KindListen makes the agent listen on 127.0.0.1:Port and report every connection it accepts
+// (docs/protocol.md §4). It is the source end of a tunnel between two hosts, and the server
+// plays the client side of it. The session lives as long as the listener does.
+const KindListen = "listen"
+
+// ListenParams are the parameters of a listen session. The address is always the host's own
+// loopback (D-35), so there is nothing else to ask for.
+type ListenParams struct {
+	Port int `json:"port"` // 1 to 65535
+	// To is where the tunnel goes, as text for the person at this host: `db-01:5432`. The
+	// agent only shows it in its own list of tunnels (the tray icon, `headnode tunnels`, D-78)
+	// and never uses it; it may be empty.
+	To string `json:"to,omitempty"`
+}
+
+// TypeIncoming is the text frame a listen session sends for each connection it accepts:
+// {"type":"incoming","conn":N}. The server answers by opening an rconn session for N.
+const TypeIncoming = "incoming"
+
+// Incoming says that connection Conn was accepted and waits for its rconn session.
+type Incoming struct {
+	Type string `json:"type"`
+	Conn int64  `json:"conn"`
+}
+
+// KindRConn hands one connection accepted by a listen session of the same agent to its own
+// session, which then carries bytes both ways like a tunnel session (docs/protocol.md §4).
+const KindRConn = "rconn"
+
+// RConnParams are the parameters of an rconn session: the id of the listen session and the
+// number from its `incoming` message.
+type RConnParams struct {
+	Listener string `json:"listener"`
+	Conn     int64  `json:"conn"`
+}
+
+// Listener is one port the host listens on, as the agent sees it (M14, D-77). Addr is the
+// address it is bound to: what can reach the port follows from it, which the server works out.
+// Name is the program that owns the port, and is empty when the agent's account may not look
+// at that program. Tunnel marks a port that is one of the agent's own tunnel listeners.
+type Listener struct {
+	Proto  string `json:"proto"` // "tcp" or "udp"
+	Addr   string `json:"addr"`
+	Port   int    `json:"port"`
+	Name   string `json:"name,omitempty"`
+	Tunnel bool   `json:"tunnel,omitempty"`
+}
+
+// TypeTunnelStop is agent -> server, on the control connection: the person at the host asked
+// for every tunnel on it to be closed (the tray's "Close all tunnels" on Windows,
+// `sudo headnode tunnels stop` on Linux, D-78). It has no data: it is about the host that
+// sends it, and the server sets every tunnel with that host as an end to `stopped_at_host`.
+const TypeTunnelStop = "tunnel_stop"
+
 // KindDownload is a one-way file read, used by the server itself to stream a
 // file to the browser as an HTTP response (docs/protocol.md §4). No browser
 // ever attaches to a download session.
@@ -368,7 +424,16 @@ type Heartbeat struct {
 	// DockerNoAccess or DockerOK (M12, D-70). An agent older than 0.12.0 does not send
 	// it, which reads as DockerNone.
 	Docker string `json:"docker,omitempty"`
+	// Listeners are the ports the host listens on (M14, D-77): every listening TCP port and
+	// bound UDP port, on every address, sorted by port, at most MaxListeners. They say which
+	// services run on the host, so the server gives them only to users who may open a shell
+	// there (registry.status removes them from the host list). An agent older than 0.14.0
+	// does not send them, which reads as null.
+	Listeners []Listener `json:"listeners"`
 }
+
+// MaxListeners is how many listening ports one heartbeat carries.
+const MaxListeners = 200
 
 // The values of Heartbeat.Docker.
 const (

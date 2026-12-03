@@ -67,6 +67,10 @@ func serveSession(ctx context.Context, cfg Config, control *websocket.Conn, open
 		return runDownload(ctx, conn, open.Params)
 	case protocol.KindTunnel:
 		return runTunnel(ctx, conn, open.Params)
+	case protocol.KindListen:
+		return runListen(ctx, conn, open.SessionID, open.Params) // a tunnel between hosts, source end (D-77)
+	case protocol.KindRConn:
+		return runRConn(ctx, conn, open.Params)
 	case protocol.KindDocker:
 		var params protocol.DockerParams
 		if len(open.Params) > 0 {

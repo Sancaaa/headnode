@@ -265,14 +265,14 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 					slog.Error("could not set the service to start by hand", "err", err)
 				}
 				// The screen goes off with headnode (D-59): TightVNC was set up for headnode and
-					// nothing but the agent reaches it, so it need not keep running. Still as
-					// LocalSystem, which is why the icon needs no rights on it. Best effort.
-					if canControlVNC() {
-						if err := setVNCService(false); err != nil {
-							slog.Warn("could not switch the screen off", "err", err)
-						}
+				// nothing but the agent reaches it, so it need not keep running. Still as
+				// LocalSystem, which is why the icon needs no rights on it. Best effort.
+				if canControlVNC() {
+					if err := setVNCService(false); err != nil {
+						slog.Warn("could not switch the screen off", "err", err)
 					}
-					slog.Info("turned off from the tray icon")
+				}
+				slog.Info("turned off from the tray icon")
 				stop()
 				return false, 0
 			case ctlVNCOn, ctlVNCOff:
@@ -280,6 +280,11 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 				// user needs no rights on TightVNC's service. Not on this goroutine: it can
 				// take seconds. The dashboard sees the change in a later heartbeat.
 				go runVNCSet(protocol.VNCSet{Enabled: req.Cmd == ctlVNCOn}, func() {})
+			case ctlCloseTunnels:
+				// The icon's Close all tunnels (D-78). It closes the listeners and tells the
+				// server, which then keeps the tunnels of this host down until they are
+				// enabled in the dashboard.
+				go closeTunnelsAtHost()
 			}
 		case err := <-finished:
 			// Run only returns on its own for an error retrying cannot fix. Exit

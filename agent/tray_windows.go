@@ -84,6 +84,18 @@ func trayReady(blue, grey []byte) {
 	version := systray.AddMenuItem("Version "+Version, "The version of this program")
 	version.Disable() // the same
 	systray.AddSeparator()
+	// The tunnels that start at this computer (D-78), one line each, filled in by the loop.
+	// Rows cannot be added later, so there are a few, hidden until there is something to say.
+	tunnelRows := make([]*systray.MenuItem, trayTunnelSlots)
+	for i := range tunnelRows {
+		tunnelRows[i] = systray.AddMenuItem("", "")
+		tunnelRows[i].Disable() // text, not a command
+		tunnelRows[i].Hide()
+	}
+	// Always there, also when no tunnel starts here: a tunnel can end at this computer, and
+	// the person here may stop that too (the server ends it when it hears of this).
+	closeTunnels := systray.AddMenuItem("Close all tunnels", "Close every tunnel to and from this computer. They stay closed until someone turns them on again in the dashboard.")
+	systray.AddSeparator()
 	screen := systray.AddMenuItem("Start VNC", "Share this computer's screen with headnode")
 	screen.Hide() // until we know that TightVNC is installed
 	// Windows hosts have no Shell tab, so this is how an update is started there (M10).
@@ -93,11 +105,11 @@ func trayReady(blue, grey []byte) {
 	systray.AddSeparator()
 	exit := systray.AddMenuItem("Exit", "Turn headnode off and close this icon. Open headnode from the Start menu to bring it back.")
 
-	go trayLoop(status, screen, update, exit, blue, grey)
+	go trayLoop(status, tunnelRows, closeTunnels, screen, update, exit, blue, grey)
 }
 
 // trayLoop keeps the icon up to date and does what the menu asks, one thing at a time.
-func trayLoop(status, screen, update, exit *systray.MenuItem, blue, grey []byte) {
+func trayLoop(status *systray.MenuItem, tunnelRows []*systray.MenuItem, closeTunnels, screen, update, exit *systray.MenuItem, blue, grey []byte) {
 	var (
 		problem      string // the last action's error, shown for a while
 		problemUntil time.Time
@@ -131,6 +143,21 @@ func trayLoop(status, screen, update, exit *systray.MenuItem, blue, grey []byte)
 		} else {
 			update.Disable()
 		}
+		// What the agent last wrote. With the service stopped nobody updates it, so what is
+		// left in the registry is not true any more.
+		var lines []string
+		if st.running {
+			lines = readTunnels()
+		}
+		rows := trayTunnelRows(lines, len(tunnelRows))
+		for i, row := range tunnelRows {
+			if i < len(rows) {
+				row.SetTitle(rows[i])
+				row.Show()
+			} else {
+				row.Hide()
+			}
+		}
 		if shownBlue == nil || *shownBlue != isBlue {
 			if isBlue {
 				systray.SetIcon(blue)
@@ -163,6 +190,11 @@ func trayLoop(status, screen, update, exit *systray.MenuItem, blue, grey []byte)
 	for {
 		select {
 		case <-ticker.C:
+			refresh()
+		case <-closeTunnels.ClickedCh:
+			if err := askAgentCloseTunnels(); err != nil {
+				fail("Could not close the tunnels", err)
+			}
 			refresh()
 		case <-screen.ClickedCh:
 			st := readTrayState()
@@ -289,6 +321,21 @@ func askAgentVNC(on bool) error {
 	}
 	if _, err := s.Control(code); err != nil {
 		return fmt.Errorf("ask headnode to switch VNC: %w", err)
+	}
+	return nil
+}
+
+// askAgentCloseTunnels asks the agent to close every tunnel of this computer (D-78). The
+// agent does the work: the listeners are its own, and the server has to be told that the
+// tunnels must stay closed, which only the agent can do.
+func askAgentCloseTunnels() error {
+	s, err := openService(serviceName, trayServiceRights)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if _, err := s.Control(ctlCloseTunnels); err != nil {
+		return fmt.Errorf("ask headnode to close the tunnels: %w", err)
 	}
 	return nil
 }

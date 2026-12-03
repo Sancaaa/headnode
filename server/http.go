@@ -31,6 +31,7 @@ type Server struct {
 	agents      *registry      // which agents are online right now
 	sessions    *sessionTable  // shells waiting for their two sides, or running
 	transfers   *transferTable // file sends in progress or recently finished (D-03)
+	tunnels     *tunnelManager // keeps the stored tunnels between hosts up (M14, D-77)
 	loginLimit  *loginLimiter  // slows down password guessing
 	enrollLimit *loginLimiter  // slows down enroll-token guessing without sharing loginLimit's table
 	// passwordChecks has room for as many logins as may run bcrypt at once (D-61).
@@ -48,7 +49,7 @@ type Server struct {
 }
 
 func New(db *sql.DB) *Server {
-	return &Server{
+	s := &Server{
 		db:          db,
 		agents:      newRegistry(),
 		sessions:    newSessionTable(sessionPairTimeout),
@@ -61,6 +62,8 @@ func New(db *sql.DB) *Server {
 		started:        time.Now(),
 		now:            time.Now,
 	}
+	s.tunnels = newTunnelManager(s)
+	return s
 }
 
 // UseFilesDir turns on file uploads, storing the files in dir (created if it
@@ -128,6 +131,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/transfers/{id}", s.handleGetTransfer)
 	api.HandleFunc("PATCH /api/hosts/{id}", s.adminOnly(s.handlePatchHost))
 	api.HandleFunc("DELETE /api/hosts/{id}", s.adminOnly(s.handleDeleteHost))
+	// Tunnels between hosts (M14, D-77). Any user: each handler checks the shell role on the
+	// hosts it touches. The literal "forwards" route is more specific than {id}, so Go's mux
+	// picks it for that path.
+	api.HandleFunc("GET /api/tunnels", s.handleListTunnels)
+	api.HandleFunc("POST /api/tunnels", s.handleCreateTunnel)
+	api.HandleFunc("DELETE /api/tunnels/forwards", s.handleCloseForwards)
+	api.HandleFunc("PATCH /api/tunnels/{id}", s.handlePatchTunnel)
+	api.HandleFunc("DELETE /api/tunnels/{id}", s.handleDeleteTunnel)
+	api.HandleFunc("POST /api/tunnels/{id}/enable", s.handleEnableTunnel)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

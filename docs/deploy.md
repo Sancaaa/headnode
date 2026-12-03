@@ -72,6 +72,32 @@ headnode user                   # what is on the list now
 
 **Use a dedicated agent account on such hosts** (install with `--user hn-agent`: no password, no SSH key, no sudo rights, nobody logs in as it). That also keeps people who open a terminal as the agent's account from adding accounts themselves: `sudo headnode add` needs real root. The sudoers rule belongs to the *account*, not to the program, so whoever controls the agent's account can act as the listed accounts too, not only the agent: with your own login as the agent's account, anyone who gets into your login gets the apps as well. The agent also turns run-as off, and says so in its log, unless `/usr/local/bin/headnode-agent` and its folder belong to root and nobody else can write to them. The helper processes it starts stay in the service's cgroup, so restarting the service (`sudo systemctl restart headnode-agent`) ends any terminal or transfer running as an app account.
 
+### Tunnels between hosts (M14)
+
+The design is in [roadmap.md](roadmap.md) (M14) and D-77 to D-79. What it means for running the server and the hosts:
+
+- **The traffic goes through this VPS.** A tunnel `web-01:8080 → db-01:5432` carries every byte from web-01 to the server and from the server to db-01, so it counts twice against the VPS's monthly transfer and adds the round trip to the VPS to each connection. Size the VPS for it, and do not use tunnels for bulk copies (backups, replication of big databases).
+- **Hosts need agent 0.14.0 or later** at both ends. Older ones are greyed out in the Add tunnel dialog; update them with `sudo headnode update` (Linux) or the tray (Windows) as usual.
+- **Tunnels are stored in the database**, so the backup of `/var/lib/headnode/headnode.db` (Checklist) keeps them, and they come back by themselves after the server restarts or a host reboots.
+- **A host listens on `127.0.0.1` only.** A Linux agent that is not root cannot listen below port 1024: pick a higher port on the source.
+- **The person at a host can stop them.** On Linux: `headnode tunnels` lists the tunnels that start on this host and `sudo headnode tunnels stop` closes all tunnels to and from it; on Windows, **Close all tunnels** in the tray. Stopped tunnels stay down until someone enables them again in the dashboard, which says "stopped at" that host.
+- **The list on a Linux host needs the new unit.** `headnode update` swaps the program and does not rewrite the systemd unit, so a host installed before M14 has no `/run/headnode-agent` folder (the unit's `RuntimeDirectory`) and `headnode tunnels` says that no list is available. `sudo headnode tunnels stop` works all the same. To get the list, run the install command from the dashboard again (it rewrites the unit and keeps the accounts added with `headnode add`).
+- **A stop that could not be told is lost by a restart.** If the person closes the tunnels while the host cannot reach the server, the agent keeps the stop and sends it when the connection is back. If the agent is restarted before that, it forgets it, and the server brings the tunnels back.
+
+### With infra-node and orchestra-node (planned, OD-23 and D-81)
+
+headnode and `infra-node` (Ansible and Terraform) stay two apps on the same VPS, behind the same Caddy (one block per name). They share nothing but conventions:
+
+1. **Enroll the VPS itself as a headnode host** (the usual install command, on the VPS).
+2. For each machine `infra-node` should configure, make a **tunnel between hosts** `VPS:122xx → <machine>:22` with the note `ssh for infra-node` (one `122xx` port per machine is the convention).
+3. In `infra-node`, **Add host** with address `127.0.0.1` and that port. **Add to infra-node** on the tunnel's row opens that form already filled in.
+4. Give each machine **the same name** in both apps: the links between them match on it.
+5. Each user puts the addresses of `infra-node` and `orchestra-node` on their **Profile → Other dashboards** (`https://` only); the sidebar then links to them.
+
+Alerts and Telegram are headnode's only (M15). `infra-node` notifies nothing; its runs are in its History.
+
+A third app, `factory-node` (OD-25, planned, not built), would start GitHub Actions workflows across repositories. It would sit behind the same Caddy as well. Its GitHub token, which can start deploys, is kept on its own server and never in headnode (D-83).
+
 ## Updating
 
 ```sh

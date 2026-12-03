@@ -33,6 +33,13 @@ func TestNewDatabaseGetsEveryMigration(t *testing.T) {
 	if got := db.Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("MaxOpenConnections = %d, want 1", got)
 	}
+	// The tunnels table (M14). A bad state is refused by the database itself.
+	mustExec(t, db, `INSERT INTO tunnels (created_by, src_agent_id, src_port, dst_agent_id, dst_port, state, created_at)
+		VALUES (1, 'a', 1, 'b', 2, 'enabled', 1)`)
+	if _, err := db.Exec(`INSERT INTO tunnels (created_by, src_agent_id, src_port, dst_agent_id, dst_port, state, created_at)
+		VALUES (1, 'a', 3, 'b', 4, 'paused', 1)`); err == nil {
+		t.Error("the tunnels table accepted a state that is not enabled, stopped_at_host or disabled")
+	}
 	for _, idx := range []string{
 		"idx_web_sessions_user_id",
 		"idx_web_sessions_expires_at",

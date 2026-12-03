@@ -85,6 +85,10 @@ Relay rules:
 | `download` | The server itself (forwarded to the browser as an HTTP response) | Reads a file and sends its bytes | Binary until EOF |
 | `tunnel` | `hnctl` | `net.Dial` to the target `host:port` | Raw binary, both ways |
 | `docker` | Docker tab | Calls the Docker Engine API on `/var/run/docker.sock` (and the `docker compose` CLI for stacks) | JSON request/response, like `files`; needs the role of a shell (the socket is root) |
+| `listen` | The server itself (never a browser) | Listens on `127.0.0.1:port` and announces each accepted connection | Text: `{"type":"incoming","conn":N}`; the connection's bytes go in an `rconn` session |
+| `rconn` | The server itself | Takes one connection that a `listen` session of the same agent accepted | Raw binary, both ways, like `tunnel` |
+
+**A tunnel between two hosts (M14, D-77)** is the source host's `listen`, and for each connection an `rconn` on the source paired with an ordinary `tunnel` on the destination, joined by the relay (which never reads the bytes, D-27). The server stores the tunnels, brings them up and plays the client side of the two internal sessions itself. A person at either host can close all of them without the dashboard (tray icon on Windows, `sudo headnode tunnels stop` on Linux): the agent closes its listeners and sends the control message `tunnel_stop`, and the server then keeps every tunnel of that host down until someone enables it in the dashboard (D-78).
 
 **Uploads and bulk sends** deliberately do **not** go through sessions (`D-03`):
 1. The browser uploads the file to the server (`POST /api/files`). The server stores it at `data/files/<sha256>`.
@@ -125,6 +129,8 @@ enroll_tokens  token_hash, group_id, expires_at, created_by
 web_sessions   token_hash, user_id, expires_at     -- login cookie
 files          id, name, size, sha256, uploaded_by, created_at
 audit_log      id, at, user_id, agent_id, action, detail
+tunnels        id, created_by, src_agent_id, src_port, dst_agent_id, dst_port,
+               state, reason, note, expires_at, created_at   -- state: 'enabled' | 'stopped_at_host' | 'disabled'
 ```
 
 **Online** status is not stored in the database. It exists only in memory: "is there an open control connection?". `last_seen_at` is written on heartbeat so the dashboard can show "last online 3 hours ago".
@@ -158,6 +164,8 @@ This system is effectively a "master key" to every host, so the items below are 
 **Run as an app account (D-73).** The agent stays one non-root account and may act as a short list of others for one session, through `sudo -n -u NAME -- <agent program> helper <shell|files|download|put>`; the helper is the same program, started by sudo, and the sudoers rule names only that. Three independent checks must all pass, so a compromised server still cannot reach an account the host's root did not list: the **server** (a global admin, a Linux host, and the account in the `hello` of the connection that is open now), the **agent** (the account is in its own `-run-as` list, which is in its service unit and so only root's to change, passed a `sudo` probe, and is not uid 0, the agent's own account or in `sudo`/`wheel`/`admin`; and the agent program and its folder belong to root), and **sudo** itself (`/etc/sudoers.d/headnode-agent`, written by `sudo headnode add` after `visudo -cf`, D-74). What the helper says is untrusted: the agent bounds each line (8 MB), checks ids, re-encodes the answers, enforces read-only sessions itself, and makes the `file_change` audit reports itself from the request and the answer, never from the helper, because an app that is broken into could rewrite its own helper's output. The helper never sees the agent's credentials: for a file send the agent downloads and the helper only writes. The residual risk is that the sudoers rule is for the agent's **account**: whoever controls it controls the listed accounts too, so hosts that use run-as should have a dedicated agent account (no password, no SSH key). An app account in the `docker` group is root by another road: `headnode add` warns, and the agent reports it. The agent cannot signal another account's processes: the PTY's hangup, `sudo`'s relay of it, helpers that end when their input closes, and the service's cgroup (a restart kills everything) are what end them.
 
 Limitation **accepted** for now: the agent usually runs as root/SYSTEM. Anyone allowed to open a shell on a host is treated as allowed to do anything on that host.
+
+**What a tunnel between hosts reaches (M14, D-77, D-35).** Only the **destination's own loopback** (`127.0.0.1:port`), and the source listens on **its own loopback** only, so a tunnel never makes a host listen to its network or reach one. Making one needs the role of a shell on **both** hosts, because the tunnel carries a person from one to the other; the right is checked when it is made, whenever it is brought up and for every connection, so it cannot outlive the creator's role. The bytes go through the server (a hop through the VPS), which moves them without reading them. A person at either host can stop all of them locally (D-78), which is why a tunnel that was closed there stays down until someone enables it again.
 
 **Docker (D-70).** The Docker tab needs the agent's user to be in the `docker` group, and **membership of that group is root on the machine** (a container can mount `/`). On a host where that is granted, the agent is effectively root again, which is the opposite of what D-48 chose for the default; the person decides that per host. For the same reason a `docker` session needs the role of a shell, not a read-only one: even listing containers would leak their environment, and `inspect` hides the values anyway as a second line.
 

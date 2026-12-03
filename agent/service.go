@@ -117,6 +117,9 @@ Wants=network-online.target
 # exits anyway, start it again.
 Restart=always
 RestartSec=5
+# /run/headnode-agent: where the agent lists the tunnels that start here, for
+# "headnode tunnels". Made for the account the agent runs as, removed when it stops.
+RuntimeDirectory=headnode-agent
 
 [Install]
 WantedBy=multi-user.target

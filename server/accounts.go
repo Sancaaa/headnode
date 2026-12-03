@@ -551,6 +551,7 @@ func (s *Server) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 			slog.Error("end sessions of a disabled user", "user", username, "err", err)
 		}
 		open := s.sessions.endUser(id)
+		s.tunnels.kick() // their stored tunnels are disabled now, with the reason (D-77)
 		s.audit(actor.ID, "", "user_disable", fmt.Sprintf("user=%s sessions_ended=%d open_sessions_ended=%d", username, ended, open))
 	}
 	if wasDisabled && !nowDisabled {

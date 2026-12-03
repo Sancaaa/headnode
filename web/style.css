@@ -557,6 +557,18 @@ select.input { padding-right: 8px; }
 .docker-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .docker-log-filter { flex: 1 1 180px; min-width: 160px; max-width: 280px; }
 
+/* tunnels between hosts (M14, D-77) */
+.tunnel-bar { margin: 16px 0 0; }
+/* the Add tunnel dialog: a Source cell and a Destination cell with the swap button between them */
+.dialog:has(.tunnel-cells) { width: 640px; }
+.tunnel-cells { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: start; }
+.tunnel-middle { padding-top: 76px; }
+.tunnel-swap { padding: 0 10px; }
+@media (max-width: 768px) {
+  .tunnel-cells { grid-template-columns: 1fr; }
+  .tunnel-middle { padding-top: 0; }
+}
+
 @media (max-width: 1024px) {
   .app { flex-direction: column; }
   .sidebar { position: static; width: auto; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }

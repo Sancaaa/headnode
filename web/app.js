@@ -63,7 +63,8 @@ const ICON_PLAY = 'M5 3.5l7.5 4.5L5 12.5z';
 const ICON_STOP = 'M4.5 4.5h7v7h-7z';
 const ICON_MORE_V = 'M8 3.2v1M8 7.5v1M8 11.8v1';
 const ICON_DOWN = 'M8 3v10M4.5 9.5L8 13l3.5-3.5';
-const ICON_DOCKER = 'M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
+const ICON_TUNNEL = 'M3.5 3.5v9M12.5 3.5v9M3.5 8h9';
+const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
 
 function button(label, className, onClick) {
   const b = h('button', { class: className, type: 'button' }, label);
@@ -292,6 +293,7 @@ function openDialog({ title, fields, submitLabel, cancelLabel = 'Cancel', danger
 
   document.body.append(dlg);
   dlg.showModal();
+  return { submit }; // the Add tunnel dialog renames this button when its choices change
 }
 
 function messageDialog(title, text) {
@@ -300,12 +302,13 @@ function messageDialog(title, text) {
 
 // "Delete X? ..." Dangerous actions always go through here and name the object
 // (design.md §5).
-function confirmDialog({ title, message, confirmLabel, onConfirm }) {
+function confirmDialog({ title, message, confirmLabel, onConfirm, onClose = null }) {
   openDialog({
     title,
     fields: [h('p', {}, message)],
     submitLabel: confirmLabel,
     danger: true,
+    onClose,
     onSubmit: async () => {
       const result = await onConfirm();
       return result.ok ? null : errorText(result);
@@ -452,7 +455,7 @@ function hostRow(host) {
     h('td', {}, statusText(host)),
     h('td', { class: 'col-act' },
       h('div', { class: 'host-actions' }, filesButton(host), shellButton(host), vncButton(host), dockerButton(host),
-        proxmoxButton(host, 'btn btn-small', true))));
+        proxmoxButton(host, 'btn btn-small', true), tunnelButton(host))));
 
   // The whole row is clickable. The name is a real link too, so the page
   // still works from the keyboard.
@@ -823,6 +826,14 @@ function openSocket(sessionId) {
 function hostTabs(host, active, picker = null) {
   return h('nav', { class: 'tabs' },
     h('a', { href: hostLink(host.id), class: active === 'overview' ? 'active' : null }, 'Overview'),
+    // Network and Tunnels (M14, D-77) need the role of a shell: the ports a host listens on say
+    // which services run there, and a tunnel reaches them. The tab of the page you are on stays.
+    host.can_shell || active === 'network'
+      ? h('a', { href: networkHref(host.id), class: active === 'network' ? 'active' : null }, 'Network')
+      : null,
+    host.can_shell || active === 'tunnels'
+      ? h('a', { href: tunnelsHref(host.id), class: active === 'tunnels' ? 'active' : null }, 'Tunnels')
+      : null,
     isWindows(host) ? null : h('a', { href: terminalHref(host.id), class: active === 'terminal' ? 'active' : null }, 'Terminal'),
     isWindows(host) ? null : h('a', { href: filesHref(host.id), class: active === 'files' ? 'active' : null }, 'Files'),
     // Where there is a screen (D-65): the Screen page is where VNC is started, so it
@@ -3685,6 +3696,504 @@ function mountDocker(host, box) {
   connect();
 }
 
+// ------------------------------------------------- Tunnels and Network (M14)
+
+// A tunnel between two hosts (D-77) listens on 127.0.0.1 of its source host and reaches
+// 127.0.0.1 of its destination; the server stores it and keeps it up. The pages here only
+// show what the server says and send the person's choices: every rule (who may make one,
+// which agents can serve it) is the server's, and what the page checks is a courtesy.
+
+const TUNNEL_AGENT_FROM = '0.14.0'; // the first agent that serves `listen` and `rconn`
+const TUNNEL_POLL_MS = 5000;
+const HNCTL = '@hnctl'; // the "This computer (hnctl)" choice of the source cell: not a host
+
+const networkHref = (hostId) => hostLink(hostId) + '/network';
+const tunnelsHref = (hostId) => hostLink(hostId) + '/tunnels';
+const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
+const ucfirst = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// A host that can be an end of a tunnel for this person: the role of a shell, and an agent
+// that knows `listen`. An offline host still can: the tunnel waits for it.
+function canTunnel(host) {
+  return Boolean(host.can_shell && versionAtLeast(host.version, TUNNEL_AGENT_FROM));
+}
+
+// The Tunnel button on a host's row: the Add tunnel dialog with this host as the destination
+// (the ⇄ in the dialog makes it the source). Only for a host the person can use right now.
+function tunnelButton(host) {
+  if (!host.online || !canTunnel(host)) return null;
+  const b = h('button', { class: 'btn btn-small', type: 'button' }, icon(ICON_TUNNEL), 'Tunnel');
+  b.addEventListener('click', (event) => {
+    event.stopPropagation(); // not also the row's own link
+    addTunnelDialog({ dst: host.id });
+  });
+  return b;
+}
+
+// ------------------------------------------------------------ the pages
+
+// The sidebar's Tunnels page: every tunnel headnode manages that this person may see, and
+// under them the `hnctl forward` connections that are open now.
+function renderTunnelsPage(data) {
+  const box = h('div', {});
+  const list = mountTunnelList(box, { initial: data });
+  return [
+    pageHead('Tunnels',
+      'A way from a port on one host to a port on another, kept up by the server. It listens on 127.0.0.1 of its source ' +
+      'and reaches 127.0.0.1 of its destination. All its traffic goes through this server.',
+      button('Add tunnel', 'btn btn-primary', () => addTunnelDialog({ onClose: list.reload }))),
+    box,
+  ];
+}
+
+// The Tunnels tab of a host: the tunnels that have this host at either end.
+function renderHostTunnelsPage(host) {
+  document.title = host.name + ' · headnode';
+  const page = [
+    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    pageHead(host.name, null),
+    h('div', { class: 'status' }, statusText(host)),
+    hostTabs(host, 'tunnels'),
+  ];
+  if (!host.can_shell) {
+    page.push(h('div', { class: 'notice' },
+      'Tunnels need the same permission as a terminal (an operator of this host\'s group, or an administrator): ' +
+      'a tunnel reaches whatever this host can reach on its own loopback.'));
+    return page;
+  }
+  const box = h('div', {});
+  const list = mountTunnelList(box, { hostId: host.id });
+  const add = canTunnel(host)
+    ? button('Add tunnel', 'btn btn-primary', () => addTunnelDialog({ dst: host.id, onClose: list.reload }))
+    : h('div', { class: 'notice' }, 'The agent on this host is older than ' + TUNNEL_AGENT_FROM + ': update it to use it as an end of a tunnel.');
+  page.push(h('div', { class: 'tunnel-bar' }, add), box);
+  return page;
+}
+
+// Draws the tunnels into box now (when it has them) or when they arrive, and again every
+// 5 seconds, until the page is left. Returns reload for what changes a tunnel from the page.
+function mountTunnelList(box, { hostId = '', initial = null } = {}) {
+  let disposed = false;
+  let lastText = null; // what is drawn: an unchanged answer does not redraw (and lose a hover)
+  const url = '/api/tunnels' + (hostId ? '?host=' + encodeURIComponent(hostId) : '');
+
+  const draw = (data) => {
+    // The minute is part of it because "3 minutes ago" changes without the data changing.
+    const text = JSON.stringify(data) + '@' + Math.floor(Date.now() / 60000);
+    if (text === lastText) return;
+    lastText = text;
+    box.replaceChildren(...tunnelListNodes(data, load));
+  };
+  async function load() {
+    const result = await api('GET', url);
+    if (disposed) return;
+    if (!result.ok) {
+      lastText = null;
+      box.replaceChildren(h('div', { class: 'notice' }, errorText(result)));
+      return;
+    }
+    draw(result.data);
+  }
+
+  if (initial) draw(initial); else load();
+  const timer = setInterval(load, TUNNEL_POLL_MS);
+  pageSession = {
+    dispose() {
+      disposed = true;
+      clearInterval(timer);
+    },
+  };
+  return { reload: load };
+}
+
+function tunnelListNodes(data, reload) {
+  const tunnels = data.tunnels || [];
+  const forwards = data.forwards || [];
+  const active = tunnels.filter((t) => t.status === 'active').length;
+  const nodes = [h('div', { class: 'pill' }, count(tunnels.length, 'tunnel', 'tunnels') + ' · ' + active + ' active')];
+  if (tunnels.length === 0) {
+    nodes.push(h('div', { class: 'empty small' }, 'No tunnels yet. Use "Add tunnel" to connect a port on one host to a port on another.'));
+  } else {
+    nodes.push(tunnelsTable(tunnels, reload));
+  }
+  // Not managed by headnode: the listener is on somebody's computer, so these exist only while
+  // they carry a connection. Hidden when there are none.
+  if (forwards.length > 0) {
+    nodes.push(
+      h('h2', {}, 'hnctl forwards'),
+      h('p', { class: 'sub' }, 'Connections open right now through `hnctl forward` on a computer that is not a host. Headnode does not ' +
+        'manage them: closing one ends its open connections, and the listener stays on that computer until its login is ended on the Profile page.'),
+      forwardsTable(forwards, reload));
+  }
+  return nodes;
+}
+
+// What a tunnel is doing: a green dot and the number of connections while it is up, otherwise
+// the server's own words (`waiting for db-01`, `error: bind: address already in use`).
+function tunnelStatus(t) {
+  if (t.status === 'active') {
+    return h('span', {}, h('span', { class: 'dot' }), 'Active',
+      t.connections > 0 ? h('span', { class: 'sub' }, ' · ' + count(t.connections, 'connection', 'connections')) : null);
+  }
+  const colour = { error: 'danger', stopped_at_host: 'warn' }[t.status] || 'sub';
+  return h('span', { class: colour }, ucfirst(t.status_text));
+}
+
+function hostEnd(hostId, name, port) {
+  return h('span', {}, h('a', { href: hostLink(hostId) }, name), ':' + port);
+}
+
+function tunnelsTable(tunnels, reload) {
+  return h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Tunnel'),
+      h('th', {}, 'Created by'),
+      h('th', {}, 'Status'),
+      h('th', {}, 'Since'),
+      h('th', { class: 'col-act' }, ''))),
+    h('tbody', {}, tunnels.map((t) => h('tr', { class: 'static' },
+      h('td', {},
+        h('div', { class: 'name' }, hostEnd(t.src_host, t.src_name, t.src_port), ' → ', hostEnd(t.dst_host, t.dst_name, t.dst_port)),
+        t.note ? h('div', { class: 'sub' }, t.note) : null,
+        h('div', { class: 'sub' }, t.expires_at ? 'Expires ' + new Date(t.expires_at).toLocaleString() : 'Never expires')),
+      h('td', { class: 'sub' }, t.created_by_name),
+      h('td', {}, tunnelStatus(t)),
+      h('td', { class: 'sub' }, t.since ? relativeTime(t.since) : '—'),
+      h('td', { class: 'col-act' }, tunnelActions(t, reload))))));
+}
+
+// Only for the tunnel's creator and administrators (can_change): the server refuses anyone else.
+function tunnelActions(t, reload) {
+  if (!t.can_change) return null;
+  const actions = [];
+  // Expired is not offered: an expired tunnel is deleted and made again (the server says 409).
+  if (t.state !== 'enabled' && t.status !== 'expired') {
+    actions.push(button('Enable', 'link-button', async () => {
+      const result = await api('POST', '/api/tunnels/' + t.id + '/enable');
+      if (!result.ok) messageDialog('Could not enable the tunnel', errorText(result));
+      reload();
+    }));
+  }
+  actions.push(
+    button('Note', 'link-button', () => editTunnelNoteDialog(t, reload)),
+    button('Delete', 'link-button danger-text', () => deleteTunnelDialog(t, reload)));
+  return h('div', { class: 'user-actions' }, actions);
+}
+
+function editTunnelNoteDialog(t, onClose) {
+  const note = h('input', { class: 'input', name: 'note', value: t.note, maxlength: '100', placeholder: 'What it is for, like "ssh for infra-node"' });
+  openDialog({
+    title: 'Note for the tunnel',
+    fields: [field('Note', note)],
+    submitLabel: 'Save',
+    onClose,
+    onSubmit: async () => {
+      const result = await api('PATCH', '/api/tunnels/' + t.id, { note: note.value });
+      return result.ok ? null : errorText(result);
+    },
+  });
+}
+
+function deleteTunnelDialog(t, onClose) {
+  confirmDialog({
+    title: 'Delete tunnel',
+    message: 'Delete the tunnel ' + t.src_name + ':' + t.src_port + ' → ' + t.dst_name + ':' + t.dst_port + '? ' +
+      'Its open connections end at once and the port on ' + t.src_name + ' is free again.',
+    confirmLabel: 'Delete tunnel',
+    onClose,
+    onConfirm: () => api('DELETE', '/api/tunnels/' + t.id),
+  });
+}
+
+function forwardsTable(forwards, reload) {
+  return h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'User'),
+      h('th', {}, 'Host'),
+      h('th', {}, 'Target'),
+      h('th', {}, 'Connections'),
+      h('th', { class: 'col-act' }, ''))),
+    h('tbody', {}, forwards.map((f) => h('tr', { class: 'static' },
+      h('td', {}, f.user),
+      h('td', {}, h('a', { href: hostLink(f.host_id) }, f.host_name)),
+      h('td', { class: 'mono' }, f.target),
+      h('td', { class: 'num' }, String(f.connections)),
+      h('td', { class: 'col-act' }, button('Close', 'link-button danger-text', () => closeForwardDialog(f, reload)))))));
+}
+
+function closeForwardDialog(f, onClose) {
+  confirmDialog({
+    title: 'Close connections',
+    message: 'End the ' + count(f.connections, 'open connection', 'open connections') + ' of ' + f.user + '\'s `hnctl forward` to ' +
+      f.host_name + ' (' + f.target + ')? The listener stays on their computer, so a new connection can still be made.',
+    confirmLabel: 'Close connections',
+    onClose,
+    onConfirm: () => api('DELETE', '/api/tunnels/forwards?login=' + f.login_id +
+      '&host=' + encodeURIComponent(f.host_id) + '&target=' + encodeURIComponent(f.target)),
+  });
+}
+
+// ------------------------------------------------------ Add tunnel dialog
+
+// A Source cell and a Destination cell, a ⇄ between them that swaps the two, and when to stop.
+// The address is always 127.0.0.1 (D-35), so it is shown and not asked. `dst` / `dstPort` fill
+// the destination (from a host's row or its Network tab). Choosing "This computer (hnctl)" as
+// the source turns the dialog into the command to copy: hnctl itself does not change.
+async function addTunnelDialog({ src = '', dst = '', dstPort = '', onClose = null } = {}) {
+  const [hosts, existing] = await Promise.all([loadList('/api/hosts'), loadList('/api/tunnels')]);
+  if (!hosts || !existing) return;
+  const usable = hosts.filter((host) => host.can_shell);
+  if (usable.length === 0) {
+    messageDialog('No hosts to use', 'A tunnel needs the role of an operator (or administrator) on both of its hosts.');
+    return;
+  }
+  const byId = new Map(usable.map((host) => [host.id, host]));
+  const tooOld = (host) => !versionAtLeast(host.version, TUNNEL_AGENT_FROM);
+
+  const hostOptions = (withHnctl) => [
+    h('option', { value: '' }, 'Choose a host…'),
+    usable.map((host) => h('option', { value: host.id, disabled: tooOld(host) ? '' : null },
+      host.name + (tooOld(host) ? ' (update the agent)' : ''))),
+    withHnctl ? h('option', { value: HNCTL }, 'This computer (hnctl)') : null,
+  ];
+  const portBox = (listId) => h('input', {
+    class: 'input', type: 'number', min: '1', max: '65535', inputmode: 'numeric', list: listId, placeholder: '1–65535',
+  });
+
+  const srcHost = h('select', { class: 'input', 'aria-label': 'Source host' }, hostOptions(true));
+  const dstHost = h('select', { class: 'input', 'aria-label': 'Destination host' }, hostOptions(false));
+  const srcPort = portBox('tunnel-src-ports');
+  const dstPortBox = portBox('tunnel-dst-ports');
+  const dstSuggestions = h('datalist', { id: 'tunnel-dst-ports' });
+  const srcPortLabel = h('span', {}, 'Port');
+  const srcNote = h('p', { class: 'sub' });
+  const srcHint = h('p', { class: 'warn' });
+  const hnctlBox = h('div', {});
+  const expires = h('select', { class: 'input' },
+    h('option', { value: '1h' }, '1 hour'),
+    h('option', { value: '8h', selected: '' }, '8 hours'),
+    h('option', { value: '1d' }, '1 day'),
+    h('option', { value: '7d' }, '7 days'),
+    h('option', { value: 'never' }, 'Never'));
+  const note = h('input', { class: 'input', maxlength: '100', placeholder: 'Optional: what it is for, like "ssh for infra-node"' });
+  const stopFields = h('div', {}, field('Expires after', expires), field('Note', note));
+
+  srcHost.value = byId.has(src) ? src : '';
+  dstHost.value = byId.has(dst) ? dst : '';
+  dstPortBox.value = dstPort === '' ? '' : String(dstPort);
+
+  const swap = button('⇄', 'btn tunnel-swap', () => {
+    if (srcHost.value === HNCTL) return; // this computer is never a destination
+    [srcHost.value, dstHost.value] = [dstHost.value, srcHost.value];
+    [srcPort.value, dstPortBox.value] = [dstPortBox.value, srcPort.value];
+    sync();
+  });
+  swap.title = 'Swap source and destination';
+  swap.setAttribute('aria-label', 'Swap source and destination');
+
+  // The ports of the destination that a tunnel can reach: TCP, on the host's loopback or on all
+  // its addresses (a port bound to one address only is not on 127.0.0.1), and not a tunnel's own.
+  function suggestPorts() {
+    const host = byId.get(dstHost.value);
+    const seen = new Set();
+    const ports = host ? (host.listeners || []).filter((l) => l.proto === 'tcp' && l.reach !== 'address' && !l.tunnel) : [];
+    dstSuggestions.replaceChildren(...ports.filter((l) => !seen.has(l.port) && seen.add(l.port))
+      .map((l) => h('option', { value: String(l.port) }, l.name || '')));
+  }
+
+  // A clash is seen here, before Create (the server refuses it anyway).
+  function sourceClash() {
+    const host = byId.get(srcHost.value);
+    const port = Number(srcPort.value);
+    if (!host || !validPort(port)) return '';
+    if (existing.tunnels.some((t) => t.src_host === host.id && t.src_port === port)) {
+      return 'Port ' + port + ' on ' + host.name + ' is already used by another tunnel.';
+    }
+    const l = (host.listeners || []).find((x) => x.proto === 'tcp' && x.port === port && x.reach !== 'address');
+    if (l) return 'Port ' + port + ' on ' + host.name + ' is in use' + (l.name ? ' by ' + l.name : '') + '.';
+    return '';
+  }
+
+  function hnctlCommand() {
+    const host = byId.get(dstHost.value);
+    const local = Number(srcPort.value);
+    const remote = Number(dstPortBox.value);
+    if (!host || !validPort(local) || !validPort(remote)) return '';
+    // A name is easier to read; an id when the name has odd characters or two hosts share it.
+    const unique = hosts.filter((x) => x.name.toLowerCase() === host.name.toLowerCase()).length === 1;
+    const ref = unique && /^[A-Za-z0-9._-]+$/.test(host.name) ? host.name : host.id;
+    return 'hnctl forward ' + local + ':' + ref + ':127.0.0.1:' + remote;
+  }
+
+  let ui = null; // the dialog, once it is open: sync renames its button
+  function sync() {
+    const hnctl = srcHost.value === HNCTL;
+    suggestPorts();
+    swap.disabled = hnctl;
+    stopFields.hidden = hnctl;
+    hnctlBox.hidden = !hnctl;
+    srcPortLabel.textContent = hnctl ? 'Local port' : 'Port';
+    srcNote.textContent = hnctl
+      ? 'The port hnctl listens on, on 127.0.0.1 of your computer.'
+      : 'Listens on 127.0.0.1 of this host: only programs on it can connect.';
+    srcHint.textContent = hnctl ? '' : sourceClash();
+    if (hnctl) {
+      const command = hnctlCommand();
+      // replaceChildren does not unpack arrays, so the nodes are spread (see openDialog).
+      hnctlBox.replaceChildren(...(command
+        ? [h('p', {}, 'Run this on your computer:'), commandBlock(command),
+          h('p', { class: 'sub' }, 'It stays on your computer and headnode does not manage it: while it carries a connection it shows ' +
+            'under "hnctl forwards" on the Tunnels page.')]
+        : [h('p', { class: 'sub' }, 'Choose the destination host and both ports to get the command.')]));
+    }
+    if (ui) ui.submit.textContent = hnctl ? 'Done' : 'Create tunnel';
+  }
+  for (const control of [srcHost, dstHost, srcPort, dstPortBox]) {
+    control.addEventListener('input', sync);
+    control.addEventListener('change', sync);
+  }
+
+  const arrowCell = h('div', { class: 'tunnel-middle' }, swap);
+  ui = openDialog({
+    title: 'Add tunnel',
+    fields: [
+      h('div', { class: 'tunnel-cells' },
+        h('div', {},
+          h('h3', { class: 'command-title' }, 'Source'),
+          field('Host', srcHost),
+          h('label', { class: 'field' }, srcPortLabel, srcPort),
+          srcNote, srcHint),
+        arrowCell,
+        h('div', {},
+          h('h3', { class: 'command-title' }, 'Destination'),
+          field('Host', dstHost),
+          field('Port', dstPortBox),
+          h('p', { class: 'sub' }, 'Connects to 127.0.0.1 of this host.'),
+          dstSuggestions,
+          h('datalist', { id: 'tunnel-src-ports' }))),
+      hnctlBox,
+      stopFields,
+    ],
+    submitLabel: 'Create tunnel',
+    onClose,
+    onSubmit: async () => {
+      if (srcHost.value === HNCTL) return null; // the command was all there was
+      if (!srcHost.value || !dstHost.value) return 'Choose a source and a destination host.';
+      const a = Number(srcPort.value);
+      const b = Number(dstPortBox.value);
+      if (!validPort(a) || !validPort(b)) return 'Both ports must be numbers from 1 to 65535.';
+      const result = await api('POST', '/api/tunnels', {
+        src_host: srcHost.value, src_port: a, dst_host: dstHost.value, dst_port: b,
+        expires_in: expires.value, note: note.value,
+      });
+      return result.ok ? null : errorText(result);
+    },
+  });
+  sync();
+}
+
+// ------------------------------------------------------------ Network tab
+
+// What a host listens on, and which of it a tunnel can reach. It is drawn once per visit with a
+// Refresh button, like Docker: the Overview is redrawn every 2 seconds, which a table with
+// buttons cannot be. The ports come from the agent's heartbeat (M14, D-77): what the machine
+// itself knows. Whether a router or a cloud firewall lets the internet in is outside the host,
+// and headnode does not scan to find out.
+function renderNetworkPage(host) {
+  document.title = host.name + ' · headnode';
+  const page = [
+    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    pageHead(host.name, null),
+    h('div', { class: 'status' }, statusText(host)),
+    hostTabs(host, 'network'),
+  ];
+  if (!host.can_shell) {
+    page.push(h('div', { class: 'notice' },
+      'The ports a host listens on say which services run there, so they need the same permission as a terminal ' +
+      '(an operator of this host\'s group, or an administrator).'));
+    return page;
+  }
+  const box = h('div', {});
+  page.push(box);
+  mountNetwork(host, box);
+  return page;
+}
+
+function mountNetwork(first, box) {
+  let host = first;
+  let filter = 'all'; // all | network | host
+  let disposed = false;
+  const old = !versionAtLeast(host.version, TUNNEL_AGENT_FROM);
+
+  const filterSelect = h('select', { class: 'input input-small', 'aria-label': 'Show' },
+    h('option', { value: 'all' }, 'All'),
+    h('option', { value: 'network' }, 'Network'),
+    h('option', { value: 'host' }, 'Host only'));
+  filterSelect.addEventListener('change', () => { filter = filterSelect.value; draw(); });
+
+  function reachCell(l) {
+    if (l.reach === 'host') return 'Host only';
+    if (l.reach === 'network') return h('span', { class: 'warn' }, 'Network');
+    return 'Only ' + l.addr;
+  }
+
+  function draw() {
+    const info = host.info || {};
+    const ips = info.lan_ips || [];
+    const all = host.listeners || [];
+    const shown = all.filter((l) => filter === 'all' || (filter === 'host') === (l.reach === 'host'));
+    const nodes = [
+      h('h2', {}, 'Addresses'),
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'LAN'), h('dd', {}, ips.length > 0 ? ips.join(', ') : '—'),
+        h('dt', {}, 'WAN'), h('dd', {}, host.wan_addr || '—')),
+      h('h2', {}, 'Listening ports'),
+      h('div', { class: 'docker-bar' }, filterSelect, iconButton('Refresh', ICON_REFRESH, reload)),
+    ];
+    if (!host.online) {
+      nodes.push(h('div', { class: 'notice' }, 'Host offline: its ports are not known now.'));
+    } else if (old) {
+      nodes.push(h('div', { class: 'notice' }, 'This agent is older than ' + TUNNEL_AGENT_FROM + ' and does not report its listening ports. Update it.'));
+    } else if (shown.length === 0) {
+      nodes.push(h('div', { class: 'empty small' }, all.length === 0 ? 'No listening ports reported yet.' : 'No ports match this filter.'));
+    } else {
+      nodes.push(
+        h('table', {},
+          h('thead', {}, h('tr', {},
+            h('th', {}, 'Port'), h('th', {}, 'Protocol'), h('th', {}, 'Address'), h('th', {}, 'Process'),
+            h('th', {}, 'Reachable from'), h('th', { class: 'col-act' }, ''))),
+          h('tbody', {}, shown.map((l) => h('tr', { class: 'static' },
+            h('td', { class: 'num name' }, String(l.port)),
+            h('td', { class: 'sub' }, l.proto.toUpperCase()),
+            h('td', { class: 'mono' }, l.addr),
+            h('td', {}, l.tunnel ? h('span', { class: 'tag' }, 'headnode tunnel') : (l.name || h('span', { class: 'sub' }, '—'))),
+            h('td', {}, reachCell(l)),
+            // A tunnel dials 127.0.0.1, so it reaches a TCP port on the loopback or on every address.
+            h('td', { class: 'col-act' }, l.proto === 'tcp' && l.reach !== 'address' && !l.tunnel && canTunnel(host)
+              ? button('Tunnel to it', 'btn btn-small', () => addTunnelDialog({ dst: host.id, dstPort: l.port }))
+              : null))))),
+        h('p', { class: 'sub' }, '"Network" means reachable from the host\'s own networks: a router or a cloud firewall may still ' +
+          'block it from outside. The names come from the process list, which the agent can read only for its own account\'s ' +
+          'programs, so a port can be listed without one.'));
+    }
+    box.replaceChildren(...nodes);
+  }
+
+  async function reload() {
+    const result = await api('GET', '/api/hosts/' + host.id);
+    if (disposed) return;
+    if (!result.ok) {
+      messageDialog('Could not refresh', errorText(result));
+      return;
+    }
+    host = result.data;
+    draw();
+  }
+
+  draw();
+  pageSession = { dispose() { disposed = true; } };
+}
+
 // ------------------------------------------------------------- Users page
 
 // The one picture every user has (D-69): there is no upload, so the same file is
@@ -4142,6 +4651,12 @@ const AUDIT_LABELS = {
   docker_remove_image: 'Image removed',
   docker_prune: 'Docker pruned',
   docker_stack: 'Compose stack changed',
+  tunnel_create: 'Tunnel created',
+  tunnel_delete: 'Tunnel deleted',
+  tunnel_enable: 'Tunnel enabled',
+  tunnel_stop_host: 'Tunnels stopped at the host',
+  tunnel_disable: 'Tunnel disabled',
+  tunnel_down: 'Tunnel went down',
 };
 
 // What a session is called in the log. The server writes the same two actions
@@ -4668,7 +5183,8 @@ function renderNav() {
   const link = (href, label, iconPath) =>
     h('a', { href, class: href === active ? 'active' : null }, icon(iconPath), label);
 
-  const items = [link('#/', 'Hosts', ICON_HOSTS)];
+  // Tunnels is for everyone: a person without a shell anywhere simply sees an empty list.
+  const items = [link('#/', 'Hosts', ICON_HOSTS), link('#/tunnels', 'Tunnels', ICON_TUNNEL)];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
   if (isAdmin()) {
@@ -4778,6 +5294,10 @@ const routes = [
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/files$/, url: (m) => '/api/hosts/' + m[1], render: renderFilesPage, nav: '#/', title: 'Files', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/screen$/, url: (m) => '/api/hosts/' + m[1], render: renderScreenPage, nav: '#/', title: 'Screen', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/', title: 'Docker', static: true },
+  // static: they poll for themselves (every 5 s), so a dialog or a button is not redrawn under the hand.
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/', title: 'Network', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/', title: 'Tunnels', static: true },
+  { pattern: /^#\/tunnels$/, url: () => '/api/tunnels', render: renderTunnelsPage, nav: '#/tunnels', title: 'Tunnels', static: true },
   { pattern: /^#\/users$/, url: () => '/api/users', render: renderUsers, nav: '#/users', title: 'Users' },
   // static: it holds forms, which the 2-second poll must not redraw while someone types.
   { pattern: /^#\/profile$/, url: () => '/api/me', render: renderProfile, nav: '', title: 'Profile', static: true },

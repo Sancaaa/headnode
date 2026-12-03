@@ -25,9 +25,10 @@ const trayServiceRights = windows.SERVICE_QUERY_STATUS | windows.SERVICE_QUERY_C
 // caller who has SERVICE_USER_DEFINED_CONTROL on the service: the one account that
 // `service allow` names, and administrators.
 const (
-	ctlTurnOff svc.Cmd = 128 // set to start by hand, then stop: headnode is off until started again
-	ctlVNCOn   svc.Cmd = 129 // the same as the dashboard's Start VNC
-	ctlVNCOff  svc.Cmd = 130 // the same as the dashboard's Stop VNC
+	ctlTurnOff      svc.Cmd = 128 // set to start by hand, then stop: headnode is off until started again
+	ctlVNCOn        svc.Cmd = 129 // the same as the dashboard's Start VNC
+	ctlVNCOff       svc.Cmd = 130 // the same as the dashboard's Stop VNC
+	ctlCloseTunnels svc.Cmd = 131 // close every tunnel of this host and keep them closed until enabled in the dashboard (D-78)
 )
 
 // openService opens a service with exactly the rights asked for. mgr.Connect and

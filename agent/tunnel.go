@@ -44,8 +44,17 @@ func runTunnel(ctx context.Context, conn *websocket.Conn, rawParams json.RawMess
 		return err
 	}
 	defer tcp.Close()
-	conn.SetReadLimit(1 << 20)
 	slog.Info("tunnel opened", "target", target)
+	pipe(ctx, conn, tcp)
+	slog.Info("tunnel closed", "target", target)
+	return nil
+}
+
+// pipe copies bytes between the session's WebSocket and a TCP connection, until either
+// side hangs up. A tunnel session and an rconn session (M14) both end up here: they only
+// differ in where the TCP connection comes from.
+func pipe(ctx context.Context, conn *websocket.Conn, tcp net.Conn) {
+	conn.SetReadLimit(1 << 20)
 
 	// NetConn makes the WebSocket look like a TCP connection: reading gives the
 	// bytes of the binary frames, writing sends them as frames. Then the two ends
@@ -70,8 +79,6 @@ func runTunnel(ctx context.Context, conn *websocket.Conn, rawParams json.RawMess
 	tcp.Close()
 	ws.Close()
 	<-done
-	slog.Info("tunnel closed", "target", target)
-	return nil
 }
 
 // dialTunnelTarget connects to target on this host. When the tunnel is for the

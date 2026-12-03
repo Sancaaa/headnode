@@ -131,6 +131,10 @@ func (r *registry) status(id string) (online bool, hb *protocol.Heartbeat) {
 		// The VNC password never leaves through here: this heartbeat goes into the
 		// host list, which viewers see too (D-64). vncPassword is the one way to it.
 		copied.VNCPassword = ""
+		// The listening ports say which services run on the host, and this heartbeat also
+		// reaches viewers, who have no shell there (D-77). Only users who may open one are
+		// given them, by a function of their own, in the part of M14 that needs it.
+		copied.Listeners = nil
 		hb = &copied
 	}
 	return true, hb
@@ -147,6 +151,19 @@ func (r *registry) vncPassword(id string) string {
 		return ""
 	}
 	return a.heartbeat.VNCPassword
+}
+
+// listeners are the ports the host's latest heartbeat says are listening, or nil if it is
+// offline or has not reported. Only handleGetHost and handleListHosts use it, and only for a
+// user who may open a shell there (D-77): status above hides them from everyone.
+func (r *registry) listeners(id string) []protocol.Listener {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.online[id]
+	if !ok || a.heartbeat == nil {
+		return nil
+	}
+	return append([]protocol.Listener(nil), a.heartbeat.Listeners...)
 }
 
 // offersRunAs says whether the host is online and its current hello lists the account
@@ -358,6 +375,8 @@ func (s *Server) handleControlMessage(agentID string, me *onlineAgent, data []by
 			return
 		}
 		s.recordDockerChange(agentID, change)
+	case protocol.TypeTunnelStop:
+		s.stopTunnelsAtHost(agentID)
 	default:
 		slog.Warn("unknown control message", "agent_id", agentID, "type", env.Type)
 	}

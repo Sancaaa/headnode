@@ -28,14 +28,17 @@ const usage = `usage:
                                                   account NAME. Restarts the agent
   headnode-agent remove NAME...                   (Linux, root) take such an account away again
   headnode-agent user                             (Linux) list the accounts added with "add"
+  headnode-agent tunnels [stop]                   (Linux) list the tunnels that start at this host; "stop" (root:
+                                                  sudo headnode tunnels stop) closes all tunnels to and from it
+                                                  and keeps them closed until turned on again in the dashboard
   headnode-agent helper ping|shell|files|download|put
                                                   (Linux) used by the agent itself through sudo, to act as an
                                                   app account for one session. Not for typing by hand
   headnode-agent service uninstall                remove that service
   headnode-agent service allow -sid SID           (Windows, Administrator) let that user switch the service and
                                                   TightVNC's on and off without administrator rights
-  headnode-agent tray [-start]                    (Windows) a tray icon: connected or not, Turn headnode off / on,
-                                                  Start / Stop VNC, Exit. -start also turns headnode on if it
+  headnode-agent tray [-start]                    (Windows) a tray icon: connected or not, the tunnels that start
+                                                  here and Close all tunnels, Start / Stop VNC, Exit. -start also turns headnode on if it
                                                   is off: that is what the Start menu entry runs
   headnode-agent icon -out FILE.ico               write the logo as an icon file (for the Start menu entry)
   headnode-agent update [-force]                  replace this program with the newest one on the server and restart
@@ -71,6 +74,11 @@ func main() {
 	case "user":
 		if err := agent.ListRunAs(os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "user:", err)
+			os.Exit(1)
+		}
+	case "tunnels":
+		if err := agent.TunnelsCommand(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "headnode:", err)
 			os.Exit(1)
 		}
 	case "helper":

@@ -22,6 +22,20 @@ func TestClampSize(t *testing.T) {
 	}
 }
 
+// The server tells an agent that does not report listening ports (older than 0.14.0: null)
+// from a host that has none (an empty list), so the two must stay different on the wire.
+func TestHeartbeatListenersNullIsNotEmpty(t *testing.T) {
+	old, _ := json.Marshal(Heartbeat{})
+	none, _ := json.Marshal(Heartbeat{Listeners: []Listener{}})
+	var fromOld, fromNone Heartbeat
+	if err := json.Unmarshal(old, &fromOld); err != nil || fromOld.Listeners != nil {
+		t.Errorf("no listeners reported: decoded %#v (err %v), want nil", fromOld.Listeners, err)
+	}
+	if err := json.Unmarshal(none, &fromNone); err != nil || fromNone.Listeners == nil || len(fromNone.Listeners) != 0 {
+		t.Errorf("an empty list: decoded %#v (err %v), want empty and not nil", fromNone.Listeners, err)
+	}
+}
+
 func TestParseTunnelTarget(t *testing.T) {
 	// The whole 127.0.0.0/8 range is this machine, so 127.1.2.3 is fine.
 	good := []string{"127.0.0.1:22", "localhost:5432", "127.1.2.3:80", "[::1]:8080", "127.0.0.1:65535"}

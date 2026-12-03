@@ -64,6 +64,9 @@ func serve(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Brings the stored tunnels between hosts up, and keeps them up, until shutdown (M14).
+	go srv.RunTunnels(ctx)
+
 	httpServer := &http.Server{
 		Addr:    *addr,
 		Handler: srv.Handler(),
