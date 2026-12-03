@@ -122,6 +122,13 @@ var migrations = []string{
 	// already ran it must still count the same.)
 	`ALTER TABLE users DROP COLUMN infra_url;
 	ALTER TABLE users DROP COLUMN orchestra_url;`,
+	// M16 (D-82): the services a host's owner wants watched. Unlike an alert, this is a setting
+	// of the host and has no meaning without it, so it goes when the host does.
+	`CREATE TABLE watched_services (
+		agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+		unit     TEXT NOT NULL,
+		PRIMARY KEY (agent_id, unit)
+	)`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a

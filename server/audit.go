@@ -129,6 +129,29 @@ func (s *Server) recordDockerChange(agentID string, c protocol.DockerChange) {
 	s.audit(userID, agentID, "docker_"+c.Op, detail+runAsDetail(runAs)) // as whom, from the session record (D-75)
 }
 
+// recordServiceChange writes the audit line for one change an agent reported from a services
+// session (D-82), the way recordDockerChange does: the person comes from the session record, and
+// the report is dropped unless that session was a services session opened on the very agent that
+// is reporting. systemd's refusals are reported too, and are audited as FAILED with its message.
+func (s *Server) recordServiceChange(agentID string, c protocol.ServiceChange) {
+	userID, ownerAgent, _, ok := s.sessions.changeOwner(c.SessionID, protocol.KindServices)
+	if !ok || ownerAgent != agentID {
+		// Same answer for "no such session" and "somebody else's": no hints.
+		slog.Warn("dropped a service change report for an unknown session", "agent_id", agentID, "session", c.SessionID)
+		return
+	}
+	// The unit comes from the agent, and ends up in a database and a page: only a real name.
+	if !protocol.IsServicesChange(c.Op) || !protocol.ValidServiceName(c.Unit) {
+		slog.Warn("dropped a service change report with an unknown operation or unit", "agent_id", agentID, "op", c.Op)
+		return
+	}
+	detail := "unit=" + c.Unit
+	if !c.OK {
+		detail += " FAILED: " + clip(auditText(c.Error), maxAuditError)
+	}
+	s.audit(userID, agentID, "service_"+c.Op, detail)
+}
+
 // clip shortens s to at most max characters, without cutting one in half.
 func clip(s string, max int) string {
 	runes := []rune(s)

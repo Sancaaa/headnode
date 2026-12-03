@@ -84,6 +84,24 @@ The design is in [roadmap.md](roadmap.md) (M14) and D-77 to D-79. What it means 
 - **The list on a Linux host needs the new unit.** `headnode update` swaps the program and does not rewrite the systemd unit, so a host installed before M14 has no `/run/headnode-agent` folder (the unit's `RuntimeDirectory`) and `headnode tunnels` says that no list is available. `sudo headnode tunnels stop` works all the same. To get the list, run the install command from the dashboard again (it rewrites the unit and keeps the accounts added with `headnode add`).
 - **A stop that could not be told is lost by a restart.** If the person closes the tunnels while the host cannot reach the server, the agent keeps the stop and sends it when the connection is back. If the agent is restarted before that, it forgets it, and the server brings the tunnels back.
 
+### Services and the Watched list (M16)
+
+The design is in [roadmap.md](roadmap.md) (M16) and D-82, D-91, D-92. What it means for the hosts:
+
+- **Hosts need agent 0.15.0 or later, and systemd.** Others have no Services tab; update with `sudo headnode update`. The tab needs the same role as a terminal (an operator of the host's group, or an administrator): a viewer sees neither the tab, nor the Watched list, nor the *service down* alerts.
+- **Looking needs nothing.** systemd lets any account read the state of units, so the list, the status and the Watched states work for a non-root agent.
+- **The logs need the journal.** An agent account that is not in `systemd-journal` (or `adm`) gets no log lines, and the tab says so. To fix it, on the host:
+
+  ```sh
+  sudo usermod -aG systemd-journal <user>
+  sudo systemctl restart headnode-agent
+  ```
+
+  `<user>` is the `User=` line of the agent's unit (`systemctl cat headnode-agent`). Reading the system journal shows what every service on the host printed, so grant it per host, where you want the logs.
+- **Start, Stop and Restart need an agent that runs as root.** The agent checks that for itself, so the buttons are not even shown to a non-root agent. The usual install runs the agent as a normal account (D-48), so by default the tab is for looking and watching; on a host where you want to fix things from the dashboard, the agent must run as root, which is root-by-another-road for everyone who may open a terminal there. You decide that for each host. The agent never stops or restarts its own `headnode-agent` unit, whatever the account.
+- **Watched** is kept by the server (in its database, with the backup of Checklist) and sent to the agent at every connection, so it survives a restart of either. A host watches at most 50 services. A watched service that is not `active` for one minute opens a *service down* alert (warning), sent to Telegram like the others, to people with the role of a shell on that host; it closes by itself when the service is back or no longer watched. A service the agent cannot read the state of (it was just added, or the look failed) is *unknown* and never raises an alert.
+- **A self-hosted runner** needs nothing else: pin `actions.runner.*` (the exact unit name, see **All**) as Watched.
+
 ### With infra-node and orchestra-node (the links are built, M15; the other two apps are separate, OD-23 and D-81)
 
 headnode and `infra-node` (Ansible and Terraform) stay two apps on the same VPS, behind the same Caddy (one block per name). They share nothing but conventions:

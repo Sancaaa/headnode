@@ -13,11 +13,11 @@ import (
 // alertView is an alert as the page shows it.
 type alertView struct {
 	ID         int64      `json:"id"`
-	Rule       string     `json:"rule"` // host_offline, disk_full, memory_full, tunnel_down or agent_outdated
+	Rule       string     `json:"rule"` // host_offline, disk_full, memory_full, tunnel_down, service_down or agent_outdated
 	Severity   string     `json:"severity"`
 	Host       string     `json:"host"` // the agent id
 	HostName   string     `json:"host_name"`
-	Subject    string     `json:"subject"` // a tunnel's id for tunnel_down, else ""
+	Subject    string     `json:"subject"` // a tunnel's id for tunnel_down, a unit for service_down, else ""
 	Detail     string     `json:"detail"`  // the value that caused it, in words
 	OpenedAt   time.Time  `json:"opened_at"`
 	ResolvedAt *time.Time `json:"resolved_at"` // null while it is open
@@ -26,6 +26,17 @@ type alertView struct {
 	// When the mute of its host ends, null when the host is not muted: the page shows the
 	// alert muted, like an acked one.
 	MutedUntil *time.Time `json:"muted_until"`
+}
+
+// alertAction is what a person must be allowed on the host to know about an alert: seeing it, for
+// all but one rule. The name of a watched service says what runs on the host, which a viewer is
+// not told anywhere else (the listening ports of D-77, the states of D-82), so that alert needs
+// the role of a shell. It is the one rule for the list, the ack and the Telegram message.
+func alertAction(rule string) action {
+	if rule == ruleServiceDown {
+		return actionShell
+	}
+	return actionView
 }
 
 func (s *Server) alertView(a alertRow, mutes map[string]time.Time) alertView {
@@ -75,7 +86,7 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	views := []alertView{} // not nil, so an empty list is [] and not null
 	for _, a := range rows {
-		visible, err := s.can(u, a.AgentID, actionView)
+		visible, err := s.can(u, a.AgentID, alertAction(a.Rule))
 		if err != nil {
 			internalError(w, "check permission", err)
 			return
@@ -103,7 +114,7 @@ func (s *Server) handleAckAlert(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := false
 	if found {
-		if visible, err = s.can(u, a.AgentID, actionView); err != nil {
+		if visible, err = s.can(u, a.AgentID, alertAction(a.Rule)); err != nil {
 			internalError(w, "check permission", err)
 			return
 		}

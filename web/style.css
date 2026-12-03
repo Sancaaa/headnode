@@ -557,6 +557,11 @@ select.input { padding-right: 8px; }
 .docker-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .docker-log-filter { flex: 1 1 180px; min-width: 160px; max-width: 280px; }
 
+/* the Services tab (M16, D-82) reuses the Docker tab's tables, tabs and logs; only these are its own */
+.docker-dot.failed { background: var(--danger); }
+.docker .icon-button.pinned svg path { fill: currentColor; }
+.services-facts td:first-child { width: 160px; color: var(--text-muted); }
+
 /* tunnels between hosts (M14, D-77) */
 .tunnel-bar { margin: 16px 0 0; }
 /* the Add tunnel dialog: a Source cell and a Destination cell with the swap button between them */

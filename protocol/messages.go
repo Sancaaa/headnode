@@ -398,6 +398,9 @@ type Hello struct {
 	User        string   `json:"user,omitempty"`
 	RunAs       []string `json:"run_as,omitempty"`
 	RunAsDocker []string `json:"run_as_docker,omitempty"`
+	// Services says that this host runs systemd, so the Services tab can work (M16, D-82). An
+	// agent older than 0.15.0 does not send it, which reads as false.
+	Services bool `json:"services,omitempty"`
 }
 
 // Heartbeat is sent every 20 seconds. Sizes are in bytes.
@@ -430,6 +433,11 @@ type Heartbeat struct {
 	// there (registry.status removes them from the host list). An agent older than 0.14.0
 	// does not send them, which reads as null.
 	Listeners []Listener `json:"listeners"`
+	// Units are the states of the units the server asked this agent to watch (M16, D-82):
+	// name -> what `systemctl is-active` says (active, inactive, failed, activating, ...). Empty
+	// when nothing is watched, and when the states could not be read: the server then keeps
+	// what it knew instead of calling every unit down.
+	Units map[string]string `json:"units,omitempty"`
 }
 
 // MaxListeners is how many listening ports one heartbeat carries.

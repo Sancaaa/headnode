@@ -38,6 +38,10 @@ type onlineAgent struct {
 	// The agent's own version, from the same hello: what the open connection can do, which a
 	// feature that was added later than the account list needs to know (docker run_as, D-75).
 	version string
+	// Whether the host runs systemd and this agent can serve the Services tab and watch units
+	// (hello.services, M16, D-82). An agent older than 0.15.0 does not say it, and would only
+	// log "unknown message" at a watch_set.
+	services bool
 }
 
 // registry is the in-memory "who is online" map (architecture.md §3.1).
@@ -135,6 +139,9 @@ func (r *registry) status(id string) (online bool, hb *protocol.Heartbeat) {
 		// reaches viewers, who have no shell there (D-77). Only users who may open one are
 		// given them, by a function of their own, in the part of M14 that needs it.
 		copied.Listeners = nil
+		// The states of the watched services say what runs on the host, like the listeners
+		// (D-82). The alert engine reads them through units.
+		copied.Units = nil
 		hb = &copied
 	}
 	return true, hb
@@ -164,6 +171,33 @@ func (r *registry) listeners(id string) []protocol.Listener {
 		return nil
 	}
 	return append([]protocol.Listener(nil), a.heartbeat.Listeners...)
+}
+
+// units are the states of the watched services in the host's latest heartbeat, or nil when it
+// is offline, has not reported, or its agent could not read them (the heartbeat then has none:
+// "I do not know", which is not "down"). Only the alert engine uses it (D-82): status hides
+// them from everyone.
+func (r *registry) units(id string) map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.online[id]
+	if !ok || a.heartbeat == nil || a.heartbeat.Units == nil {
+		return nil
+	}
+	copied := make(map[string]string, len(a.heartbeat.Units))
+	for k, v := range a.heartbeat.Units {
+		copied[k] = v
+	}
+	return copied
+}
+
+// servicesCapable says whether the host is online and its current hello said it runs systemd
+// and its agent knows the Services tab (M16, D-82).
+func (r *registry) servicesCapable(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, ok := r.online[id]
+	return ok && a.services
 }
 
 // offersRunAs says whether the host is online and its current hello lists the account
@@ -266,6 +300,8 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 	hello.RunAsDocker = cleanRunAs(hello.RunAsDocker)
 	if hello.OS != "linux" {
 		hello.User, hello.RunAs, hello.RunAsDocker = "", nil, nil // run-as is Linux only
+		// systemd is Linux only too.
+		hello.Services = false
 	}
 
 	// Store our own re-encoding of the decoded struct, not the raw bytes, so
@@ -291,13 +327,17 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	me := &onlineAgent{conn: conn, runAs: cleanRunAs(hello.RunAs), version: hello.AgentVersion}
+	me := &onlineAgent{conn: conn, runAs: cleanRunAs(hello.RunAs), version: hello.AgentVersion, services: hello.Services}
 	if old := s.agents.add(agentID, me); old != nil {
 		// The agent reconnected before we noticed its old connection was dead.
 		// CloseNow, not Close: the old connection is probably half-dead and
 		// Close would wait for a reply that never comes.
 		old.conn.CloseNow()
 	}
+	// An agent keeps the units it watches in memory only (D-82), so it is told them at every
+	// connection, an empty list included: it may still hold one from before a change that was
+	// made while it was offline.
+	s.sendWatchSet(agentID)
 	slog.Info("agent online", "agent_id", agentID, "hostname", hello.Hostname)
 	defer func() {
 		s.agents.remove(agentID, me)
@@ -375,6 +415,13 @@ func (s *Server) handleControlMessage(agentID string, me *onlineAgent, data []by
 			return
 		}
 		s.recordDockerChange(agentID, change)
+	case protocol.TypeServiceChange:
+		var change protocol.ServiceChange
+		if err := json.Unmarshal(env.Data, &change); err != nil {
+			slog.Warn("bad service change report", "agent_id", agentID, "err", err)
+			return
+		}
+		s.recordServiceChange(agentID, change)
 	case protocol.TypeTunnelStop:
 		s.stopTunnelsAtHost(agentID)
 	default:

@@ -84,6 +84,8 @@ func serveSession(ctx context.Context, cfg Config, control *websocket.Conn, open
 			return runDockerAs(ctx, conn, params, report) // as another account (D-75)
 		}
 		return runDocker(ctx, conn, dockerSocket, report)
+	case protocol.KindServices:
+		return runServices(ctx, conn, serviceReporter(ctx, control, open.SessionID)) // the Services tab (D-82)
 	default:
 		// Even a session that cannot be served still dials and then closes
 		// with the reason, so the browser shows a clear message instead of

@@ -452,7 +452,7 @@ func (t *telegram) deliver(ctx context.Context, m telegramMessage) {
 	if token == "" {
 		return
 	}
-	chats, err := t.recipients(m.alert.AgentID)
+	chats, err := t.recipients(m.alert.AgentID, alertAction(m.alert.Rule))
 	if err != nil {
 		slog.Error("telegram: find who to tell", "err", err)
 		return
@@ -468,8 +468,9 @@ func (t *telegram) deliver(ctx context.Context, m telegramMessage) {
 	}
 }
 
-// recipients are the chats of the users who are linked, not disabled, and may see the host.
-func (t *telegram) recipients(hostID string) ([]int64, error) {
+// recipients are the chats of the users who are linked, not disabled, and are allowed `need` on
+// the host: seeing it, for most alerts (alertAction).
+func (t *telegram) recipients(hostID string, need action) ([]int64, error) {
 	s := t.s
 	type linked struct {
 		user user
@@ -498,7 +499,7 @@ func (t *telegram) recipients(hostID string) ([]int64, error) {
 	}
 	var chats []int64
 	for _, l := range all {
-		allowed, err := s.can(l.user, hostID, actionView)
+		allowed, err := s.can(l.user, hostID, need)
 		if err != nil {
 			return nil, err
 		}
@@ -514,6 +515,7 @@ var alertTitles = map[string]string{
 	ruleDiskFull:    "Disk full",
 	ruleMemoryFull:  "Memory full",
 	ruleTunnelDown:  "Tunnel down",
+	ruleServiceDown: "Service down",
 }
 
 // format is the text of a message: what, where, the value, and a link to the host's page when

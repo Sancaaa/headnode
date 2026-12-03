@@ -339,7 +339,7 @@ function confirmDialog({ title, message, confirmLabel, onConfirm, onClose = null
 const OVERVIEW_POLL_MS = 5000;
 const ALERT_TITLES = {
   host_offline: 'Host offline', disk_full: 'Disk full', memory_full: 'Memory full',
-  tunnel_down: 'Tunnel down', agent_outdated: 'Agent outdated',
+  tunnel_down: 'Tunnel down', service_down: 'Service down', agent_outdated: 'Agent outdated',
 };
 const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
 
@@ -1155,6 +1155,10 @@ function hostTabs(host, active, picker = null) {
     // Only where the agent found a Docker Engine (D-70); the tab of the page you are on stays.
     hasDocker(host) || active === 'docker'
       ? h('a', { href: dockerHref(host.id), class: active === 'docker' ? 'active' : null }, 'Docker')
+      : null,
+    // Only where the server says this person may use it (M16, D-82): systemd on the host and the role of a shell.
+    host.can_services || active === 'services'
+      ? h('a', { href: servicesHref(host.id), class: active === 'services' ? 'active' : null }, 'Services')
       : null,
     // Last, and not a page of ours: it leaves for the host's own Proxmox web interface.
     proxmoxButton(host, null, false),
@@ -4006,6 +4010,485 @@ function mountDocker(host, box) {
   connect();
 }
 
+// ------------------------------------------------------------ Services page (M16, D-82, D-92)
+
+const ICON_PIN = 'M4.5 2.5h7v11L8 10.8l-3.5 2.7z'; // a bookmark: filled when the service is watched
+const SERVICE_SELF = 'headnode-agent'; // the agent refuses to stop itself (D-91); the page does not offer it
+
+function servicesHref(hostId) {
+  return hostLink(hostId) + '/services';
+}
+
+function renderServicesPage(host) {
+  document.title = host.name + ' · headnode';
+  const page = [
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
+    pageHead(host.name, null),
+    h('div', { class: 'status' }, statusText(host)),
+    hostTabs(host, 'services'),
+  ];
+  if (isWindows(host)) {
+    page.push(h('div', { class: 'notice' }, 'Services are only supported on Linux hosts (systemd).'));
+  } else if (!host.online) {
+    page.push(h('div', { class: 'notice' },
+      'Host offline. Make sure the headnode-agent service is running on this host, then reload this page.'));
+  } else if (!host.can_shell) {
+    page.push(h('div', { class: 'notice' },
+      'Services need the same permission as a terminal (an operator of this host\'s group, or an administrator): ' +
+      'the list says what runs on the host, and the logs what it prints.'));
+  } else if (!host.can_services) {
+    page.push(h('div', { class: 'notice' },
+      'This host does not run systemd, or its agent is older than 0.15.0. To update the agent, run on the host:'),
+    h('pre', { class: 'docker-command' }, 'sudo headnode update'));
+  } else {
+    const box = h('div', { class: 'docker' }); // the Docker tab's styles
+    page.push(box);
+    // Like Docker: built once, never redrawn by the poll.
+    queueMicrotask(() => mountServices(host, box));
+  }
+  return page;
+}
+
+// The Services tab talks to the agent over one session WebSocket, like Docker (protocol.md §4
+// `services`): a JSON request with an id, an answer with the same id, and `command` in every answer.
+// The Watched list is not the agent's: it is the server's, read and changed over HTTP.
+function mountServices(host, box) {
+  let ws = null;
+  let disposed = false;
+  let loaded = false;
+  let nextId = 1;
+  const pending = new Map(); // request id -> { resolve, reject }
+  let services = [];
+  const watched = new Set();
+
+  let view = 'watched'; // watched | failed | running | all
+  let search = '';
+  let selected = null;  // the name of the service whose page is open
+  let detailTab = 'status';
+  let detailTail = 200;
+  let detailSeq = 0;
+
+  // Start, Stop and Restart only where the agent is root (D-82). The agent decides again by itself.
+  const canChange = Boolean(host.services_root);
+
+  const message = h('div', { class: 'docker-message' });
+  const summary = h('div', { class: 'docker-summary sub' });
+  const reconnect = h('button', { class: 'btn', type: 'button', hidden: '' }, 'Reconnect');
+  const bar = h('div', { class: 'docker-bar' }, iconButton('Refresh', ICON_REFRESH, () => reload()), reconnect, summary);
+  const tabsBar = h('div', { class: 'docker-tabs', role: 'tablist', hidden: '' });
+  const searchInput = h('input', { class: 'input input-small docker-search', type: 'search', placeholder: 'Filter services…' });
+  const filterStatus = h('div', { class: 'docker-filter-status sub' });
+  const filtersBar = h('div', { class: 'docker-filters', hidden: '' }, searchInput, filterStatus);
+  const tableWrap = h('div');
+  // replaceChildren turns a null into the text "null", so the optional note is added only when there is one.
+  box.replaceChildren(bar, message);
+  if (!canChange) {
+    box.append(h('p', { class: 'sub' },
+      'This agent does not run as root, so services can be looked at but not started, stopped or restarted.'));
+  }
+  box.append(tabsBar, filtersBar, tableWrap);
+
+  searchInput.addEventListener('input', () => {
+    search = searchInput.value;
+    renderContent();
+  });
+
+  function request(op, fields) {
+    return new Promise((resolve, reject) => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('Not connected.'));
+        return;
+      }
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, op, ...fields }));
+    });
+  }
+
+  // Never throws; the result has the shape api() gives, plus the whole answer in data.
+  async function attempt(op, fields) {
+    try {
+      const reply = await request(op, fields);
+      return { ok: Boolean(reply.ok), status: 0, data: reply };
+    } catch (err) {
+      return { ok: false, status: 0, data: { error: err.message } };
+    }
+  }
+
+  function showMessage(text, command, bad) {
+    message.className = 'docker-message' + (bad ? ' danger-text' : ' sub');
+    message.replaceChildren(...[text, command ? h('code', { class: 'mono' }, ' ' + command) : null].filter((n) => n !== null));
+  }
+
+  function failureText(result) {
+    const command = result.data && result.data.command;
+    return errorText(result) + (command ? '   (tried: ' + command + ')' : '');
+  }
+
+  async function reload() {
+    const [list, pins] = await Promise.all([
+      attempt('list'),
+      api('GET', '/api/hosts/' + host.id + '/watched'),
+    ]);
+    if (disposed) return;
+    if (!list.ok) {
+      showMessage(failureText(list), null, true);
+      return;
+    }
+    services = list.data.services || [];
+    if (pins.ok) setWatched(pins.data.units);
+    else showMessage(errorText(pins), null, true);
+    loaded = true;
+    renderAll();
+  }
+
+  function setWatched(units) {
+    watched.clear();
+    (units || []).forEach((name) => watched.add(name));
+  }
+
+  // ---- what is shown
+
+  const isFailed = (s) => s.active === 'failed';
+  const isRunning = (s) => s.active === 'active' && s.sub === 'running';
+  const dotKind = (s) => {
+    if (isFailed(s)) return 'failed';
+    if (s.active === 'active') return 'running';
+    if (s.active === 'activating' || s.active === 'deactivating' || s.active === 'reloading') return 'partial';
+    return 'stopped';
+  };
+
+  // A watched name the agent does not list (a typo, or a service that was removed) still gets a
+  // row, so it can be unpinned and the alert for it is explained.
+  function watchedButUnlisted() {
+    const known = new Set(services.map((s) => s.name));
+    return [...watched].filter((name) => !known.has(name))
+      .map((name) => ({ name, description: '', load: 'not-found', active: 'inactive', sub: '', enabled: '', missing: true }));
+  }
+
+  // Watched is the default view: what the person pinned, and every failed service even if they did not.
+  function viewRows(id) {
+    if (id === 'watched') return services.filter((s) => watched.has(s.name) || isFailed(s)).concat(watchedButUnlisted());
+    if (id === 'failed') return services.filter(isFailed);
+    if (id === 'running') return services.filter(isRunning);
+    return services;
+  }
+
+  function findService(name) {
+    return services.find((s) => s.name === name) || watchedButUnlisted().find((s) => s.name === name) || null;
+  }
+
+  function stateText(s) {
+    if (s.missing) return 'not found';
+    return s.active + (s.sub && s.sub !== s.active ? ' (' + s.sub + ')' : '');
+  }
+
+  const dot = (s) => h('span', { class: 'docker-dot ' + dotKind(s), title: stateText(s) });
+
+  // ---- actions
+
+  async function togglePin(name) {
+    const was = watched.has(name);
+    const result = await api(was ? 'DELETE' : 'PUT', '/api/hosts/' + host.id + '/watched/' + encodeURIComponent(name));
+    if (disposed) return;
+    if (!result.ok) {
+      showMessage(errorText(result), null, true);
+      return;
+    }
+    setWatched(result.data.units);
+    showMessage(was
+      ? name + ' is not watched any more.'
+      : name + ' is watched: an alert opens when it is not active for a minute.', null, false);
+    renderAll();
+  }
+
+  function pinButton(s) {
+    const on = watched.has(s.name);
+    const b = iconOnly(on ? 'Stop watching' : 'Watch', ICON_PIN, () => togglePin(s.name), on ? 'pinned docker-act-primary' : '');
+    return b;
+  }
+
+  async function startService(s) {
+    const result = await attempt('start', { unit: s.name });
+    if (disposed) return;
+    showMessage(result.ok ? 'Started.' : failureText(result), result.ok ? result.data.command : null, !result.ok);
+    reload();
+  }
+
+  // Stop and restart ask first and name the service; a refusal stays in the dialog so it can be read.
+  function changeDialog(s, op) {
+    const label = ucfirst(op);
+    const text = op === 'stop'
+      ? 'Stop "' + s.name + '"? Whatever depends on it stops working until it is started again. If it is watched, it will raise an alert after a minute.'
+      : 'Restart "' + s.name + '"? It is stopped and started again, so it is briefly unavailable.';
+    openDialog({
+      title: label + ' ' + s.name,
+      danger: true,
+      submitLabel: label,
+      fields: [h('p', {}, text), h('pre', { class: 'docker-command' }, '$ systemctl ' + op + ' ' + s.name + '.service')],
+      onSubmit: async () => {
+        const result = await attempt(op, { unit: s.name });
+        if (!result.ok) return failureText(result);
+        showMessage(label + (op === 'stop' ? 'ped.' : 'ed.'), result.data.command, false);
+        reload();
+        return null;
+      },
+    });
+  }
+
+  // The change buttons of one service; none unless the agent is root, and none for the agent's own unit.
+  function changeButtons(s) {
+    if (!canChange || s.missing || s.name === SERVICE_SELF) return [];
+    if (s.active === 'active' || s.active === 'activating') {
+      return [
+        iconOnly('Stop', ICON_STOP, () => changeDialog(s, 'stop'), 'docker-act-primary'),
+        iconOnly('Restart', ICON_REFRESH, () => changeDialog(s, 'restart')),
+      ];
+    }
+    return [iconOnly('Start', ICON_PLAY, () => startService(s), 'docker-act-primary')];
+  }
+
+  // ---- rendering
+
+  function renderAll() {
+    tabsBar.hidden = !loaded;
+    if (!loaded) {
+      filtersBar.hidden = true;
+      return;
+    }
+    if (selected && !findService(selected)) selected = null; // it is gone: back to the list
+    filtersBar.hidden = Boolean(selected);
+    const failed = services.filter(isFailed).length;
+    summary.textContent = count(services.length, 'service', 'services') + ' · ' +
+      services.filter(isRunning).length + ' running' + (failed > 0 ? ' · ' + failed + ' failed' : '');
+    renderTabs();
+    renderContent();
+  }
+
+  function renderTabs() {
+    const tabs = [
+      { id: 'watched', label: 'Watched' },
+      { id: 'failed', label: 'Failed' },
+      { id: 'running', label: 'Running' },
+      { id: 'all', label: 'All' },
+    ];
+    tabsBar.replaceChildren(...tabs.map((tab) => {
+      const btn = h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': view === tab.id && !selected ? 'true' : 'false',
+        class: 'docker-tab' + (view === tab.id && !selected ? ' active' : ''),
+      }, tab.label, h('span', { class: 'num' }, String(viewRows(tab.id).length)));
+      btn.addEventListener('click', () => {
+        view = tab.id;
+        selected = null;
+        renderAll();
+      });
+      return btn;
+    }));
+  }
+
+  function renderContent() {
+    if (selected) {
+      renderDetail(findService(selected));
+      return;
+    }
+    const q = search.trim().toLowerCase();
+    const all = viewRows(view);
+    const rows = all
+      .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q))
+      .sort((a, b) => (isFailed(b) - isFailed(a)) || a.name.localeCompare(b.name));
+    filterStatus.replaceChildren(...(q ? [
+      h('span', { class: 'num' }, rows.length + ' of ' + all.length),
+      button('Clear', 'link-button', () => { search = ''; searchInput.value = ''; renderContent(); }),
+    ] : []));
+
+    const empty = view === 'watched' && !q
+      ? 'Nothing is watched yet. Open All and press the bookmark on a service: headnode then alerts when it is not active for a minute.'
+      : 'No services match.';
+    if (rows.length === 0) {
+      tableWrap.replaceChildren(h('div', { class: 'empty small' }, empty));
+      return;
+    }
+    tableWrap.replaceChildren(h('table', {},
+      h('thead', {}, h('tr', {}, h('th', { class: 'col-status' }, ''), h('th', {}, 'Service'), h('th', {}, 'State'),
+        h('th', {}, 'At boot'), h('th', { class: 'col-act' }, ''))),
+      h('tbody', {}, rows.map((s) => h('tr', { class: 'static' },
+        h('td', { class: 'col-status' }, dot(s)),
+        h('td', {},
+          button(s.name, 'link-button mono', () => openDetail(s.name)),
+          s.description ? h('div', { class: 'sub' }, s.description) : null),
+        h('td', { class: isFailed(s) ? 'danger-text' : null }, stateText(s)),
+        h('td', { class: 'sub' }, s.enabled || '—'),
+        h('td', { class: 'col-act' }, h('div', { class: 'docker-actions' }, pinButton(s), ...changeButtons(s))))))));
+  }
+
+  // ---- one service: Status | Logs
+
+  function openDetail(name) {
+    selected = name;
+    detailTab = 'status';
+    renderAll();
+  }
+
+  function renderDetail(s) {
+    const crumb = h('div', { class: 'docker-detail-crumb sub' },
+      button('← Services', 'link-button', () => { selected = null; renderAll(); }), '/', h('span', {}, s.name));
+    const head = h('div', { class: 'docker-detail-head' },
+      h('div', {},
+        h('h2', { class: 'docker-detail-title' }, dot(s), s.name),
+        h('div', { class: 'docker-detail-meta sub' },
+          h('span', { class: isFailed(s) ? 'danger-text' : null }, stateText(s)),
+          s.description ? h('span', {}, s.description) : null)),
+      h('div', { class: 'docker-detail-actions' }, pinButton(s), ...changeButtons(s)));
+    const detailTabs = h('div', { class: 'docker-tabs', role: 'tablist' },
+      [{ id: 'status', label: 'Status' }, { id: 'logs', label: 'Logs' }].map((t) => {
+        const btn = h('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': detailTab === t.id ? 'true' : 'false',
+          class: 'docker-tab' + (detailTab === t.id ? ' active' : ''),
+        }, t.label);
+        btn.addEventListener('click', () => {
+          if (detailTab === t.id) return;
+          detailTab = t.id;
+          renderDetail(s);
+        });
+        return btn;
+      }));
+    const panel = h('div');
+    tableWrap.replaceChildren(crumb, head, detailTabs, panel);
+    if (detailTab === 'status') renderStatus(s, panel);
+    else renderLogs(s, panel);
+  }
+
+  function renderStatus(s, panel) {
+    const seq = ++detailSeq;
+    const body = h('div', {}, h('p', { class: 'sub' }, 'Loading…'));
+    panel.replaceChildren(h('div', { class: 'docker-toolbar' }, iconButton('Refresh', ICON_REFRESH, () => reload())), body);
+    attempt('status', { unit: s.name }).then((result) => {
+      if (disposed || seq !== detailSeq) return;
+      if (!result.ok) {
+        body.replaceChildren(h('div', { class: 'danger-text' }, failureText(result)));
+        return;
+      }
+      const st = result.data.status;
+      const facts = [
+        ['Load', st.load],
+        ['Active', st.active + (st.sub ? ' (' + st.sub + ')' : '')],
+        ['At boot', st.enabled || '—'],
+        ['Since', st.since || '—'],
+        ['Main PID', st.main_pid ? String(st.main_pid) : '—'],
+        ['Memory', st.memory ? formatBytes(st.memory) : '—'],
+        ['Unit file', st.unit_file || '—'],
+      ];
+      body.replaceChildren(
+        h('pre', { class: 'docker-command' }, '$ ' + (result.data.command || '')),
+        h('table', { class: 'services-facts' }, h('tbody', {}, facts.map(([k, v]) =>
+          h('tr', { class: 'static' }, h('td', {}, k), h('td', { class: 'mono' }, v))))));
+    });
+  }
+
+  function renderLogs(s, panel) {
+    const seq = ++detailSeq;
+    let raw = '';
+    let truncated = false;
+    const tail = h('select', { class: 'input input-small', 'aria-label': 'Log lines' },
+      [100, 200, 500, 2000].map((n) => h('option', { value: String(n), selected: n === detailTail ? '' : null }, 'Last ' + n + ' lines')));
+    const filterInput = h('input', { class: 'input input-small docker-log-filter', type: 'search', placeholder: 'Filter lines…' });
+    const matchInfo = h('span', { class: 'sub num' });
+    const command = h('pre', { class: 'docker-command' }, '$ journalctl -u ' + s.name + '.service -n ' + detailTail + ' --no-pager');
+    const pre = h('pre', { class: 'docker-pre docker-pre-tall' }, 'Loading…');
+
+    function show() {
+      const q = filterInput.value.trim().toLowerCase();
+      if (!raw) {
+        matchInfo.textContent = '';
+        pre.textContent = '(no output)';
+      } else if (!q) {
+        matchInfo.textContent = '';
+        pre.textContent = raw + (truncated ? '\n… (the beginning was cut to fit)' : '');
+      } else {
+        const lines = raw.split('\n');
+        const matched = lines.filter((line) => line.toLowerCase().includes(q));
+        matchInfo.textContent = matched.length + ' / ' + lines.length + ' lines';
+        pre.textContent = matched.length > 0 ? matched.join('\n') : '(no matching lines)';
+      }
+    }
+
+    async function load() {
+      const result = await attempt('logs', { unit: s.name, tail: detailTail });
+      if (disposed || seq !== detailSeq) return;
+      command.textContent = '$ ' + ((result.data && result.data.command) || '');
+      if (!result.ok) {
+        // Includes the journal hint: when the agent may not read the journal, it says how to fix that.
+        raw = '';
+        matchInfo.textContent = '';
+        pre.textContent = errorText(result);
+        return;
+      }
+      raw = result.data.logs || '';
+      truncated = Boolean(result.data.truncated);
+      show();
+      pre.scrollTop = pre.scrollHeight;
+    }
+
+    tail.addEventListener('change', () => { detailTail = Number(tail.value); renderDetail(s); });
+    filterInput.addEventListener('input', show);
+    panel.replaceChildren(
+      h('div', { class: 'docker-toolbar' }, tail, filterInput, iconButton('Refresh', ICON_REFRESH, load), matchInfo),
+      command,
+      pre);
+    load();
+  }
+
+  // ---- the session
+
+  async function connect() {
+    reconnect.hidden = true;
+    showMessage('Connecting…', null, false);
+    const result = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'services', params: {} });
+    if (disposed) return;
+    if (!result.ok) {
+      showMessage(errorText(result), null, true);
+      reconnect.hidden = false;
+      return;
+    }
+    ws = openSocket(result.data.id);
+    ws.onmessage = (event) => {
+      if (typeof event.data !== 'string') return;
+      let reply;
+      try { reply = JSON.parse(event.data); } catch (err) { return; }
+      const waiting = pending.get(reply.id);
+      if (!waiting) return;
+      pending.delete(reply.id);
+      waiting.resolve(reply);
+    };
+    ws.onopen = () => {
+      showMessage('', null, false);
+      reload();
+    };
+    ws.onclose = () => {
+      if (disposed) return;
+      for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
+      pending.clear();
+      showMessage('Not connected.', null, true);
+      reconnect.hidden = false;
+    };
+  }
+  reconnect.addEventListener('click', connect);
+
+  pageSession = {
+    dispose() {
+      disposed = true;
+      for (const waiting of pending.values()) waiting.reject(new Error('Not connected.'));
+      pending.clear();
+      if (ws) ws.close(1000);
+    },
+  };
+  connect();
+}
+
 // ------------------------------------------------- Tunnels and Network (M14)
 
 // A tunnel between two hosts (D-77) listens on 127.0.0.1 of its source host and reaches
@@ -5181,12 +5664,17 @@ const AUDIT_LABELS = {
   telegram_token_clear: 'Telegram bot token removed',
   telegram_url_set: 'Telegram public address changed',
   dashboard_links: 'Other dashboards changed',
+  service_start: 'Service started',
+  service_stop: 'Service stopped',
+  service_restart: 'Service restarted',
+  service_watch: 'Service watched',
+  service_unwatch: 'Service not watched any more',
 };
 
 // What a session is called in the log. The server writes the same two actions
 // (session_open, session_close) for every kind of session and puts the kind in
 // the detail ("kind=files readonly=false"), so the page reads it from there.
-const SESSION_KIND_NAMES = { shell: 'Terminal', files: 'Files', tunnel: 'Tunnel', docker: 'Docker' };
+const SESSION_KIND_NAMES = { shell: 'Terminal', files: 'Files', tunnel: 'Tunnel', docker: 'Docker', services: 'Services' };
 
 function auditLabel(e) {
   if (e.action === 'session_open' || e.action === 'session_close') {
@@ -5833,6 +6321,7 @@ const routes = [
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/files$/, url: (m) => '/api/hosts/' + m[1], render: renderFilesPage, nav: '#/hosts', title: 'Files', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/screen$/, url: (m) => '/api/hosts/' + m[1], render: renderScreenPage, nav: '#/hosts', title: 'Screen', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/hosts', title: 'Docker', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/services$/, url: (m) => '/api/hosts/' + m[1], render: renderServicesPage, nav: '#/hosts', title: 'Services', static: true },
   // static: they poll for themselves (every 5 s), so a dialog or a button is not redrawn under the hand.
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/hosts', title: 'Network', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/hosts', title: 'Tunnels', static: true },

@@ -67,7 +67,7 @@ const finishedKeepFor = 5 * time.Minute
 // server (file_change, docker_change), so the server must remember who they were
 // opened for. No other kind reports anything.
 func reportsChanges(kind string) bool {
-	return kind == protocol.KindFiles || kind == protocol.KindDocker
+	return kind == protocol.KindFiles || kind == protocol.KindDocker || kind == protocol.KindServices
 }
 
 // finishedSession is all that is kept of an ended files or docker session: who it
@@ -332,7 +332,8 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if req.Kind != protocol.KindShell && req.Kind != protocol.KindFiles && req.Kind != protocol.KindTunnel && req.Kind != protocol.KindDocker {
+	if req.Kind != protocol.KindShell && req.Kind != protocol.KindFiles && req.Kind != protocol.KindTunnel &&
+		req.Kind != protocol.KindDocker && req.Kind != protocol.KindServices {
 		writeError(w, http.StatusBadRequest, "unsupported session kind")
 		return
 	}
@@ -453,6 +454,27 @@ func (s *Server) handleOpenSession(w http.ResponseWriter, r *http.Request) {
 		if runAs != "" {
 			need = actionRunAs // lasts as long as the user is an administrator, like every run-as session (D-73)
 		}
+	case protocol.KindServices:
+		// The list of services and their logs say what runs on the host and what it prints, and
+		// a restart is a change: the role of a shell, like the Docker tab, and no read-only
+		// variant for a viewer (D-82). Whether the agent may change anything is its own check.
+		allowed, err := s.can(u, hostID, actionShell)
+		if err != nil {
+			internalError(w, "check permission", err)
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "you do not have permission to see the services of this host")
+			return
+		}
+		// An offline host falls through to "host offline" below. An online one that cannot serve
+		// the tab (no systemd, Windows, an agent older than 0.15.0) is told why, instead of
+		// opening a session that is closed at once.
+		if online, _ := s.agents.status(hostID); online && !s.agents.servicesCapable(hostID) {
+			writeError(w, http.StatusBadRequest, "this host does not run systemd, or its agent is older than 0.15.0 (update it: sudo headnode update on the host)")
+			return
+		}
+		kindParams = struct{}{} // nothing to say: the agent decides what it may do
 	case protocol.KindFiles:
 		canRead, err := s.can(u, hostID, actionFilesRead)
 		if err != nil {

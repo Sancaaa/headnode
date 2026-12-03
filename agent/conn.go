@@ -47,8 +47,11 @@ import (
 // answers "unsupported session kind", so the server only uses them with this version or later.
 // The same 0.14.0 lets a person at the host close all tunnels (`tunnel_stop`, the tray's
 // Close all tunnels, `sudo headnode tunnels stop`, D-78): it has not shipped yet, so it needs
-// no number of its own.
-const Version = "0.14.0"
+// no number of its own. 0.15.0 adds the `services` session and `service_change` report, the
+// `watch_set` command and the `units` of the heartbeat, and `services` in hello (D-82): an older
+// agent answers "unsupported session kind" and ignores `watch_set`, so the server only uses
+// them with this version or later.
+const Version = "0.15.0"
 
 const (
 	heartbeatInterval = 20 * time.Second
@@ -163,6 +166,8 @@ func connect(ctx context.Context, cfg Config) (*websocket.Conn, error) {
 	// Who the agent is, and which accounts it can act as: only the ones that passed
 	// every check, so the server never offers one the agent would refuse (D-73).
 	hello.User, hello.RunAs, hello.RunAsDocker = runAsHello()
+	// Whether the Services tab can work here (D-82): Linux booted with systemd.
+	hello.Services = servicesSupported && systemdRunning()
 
 	url := wsURL(cfg.Server, "/agent/connect")
 
@@ -239,6 +244,7 @@ func heartbeatLoop(ctx context.Context, cfg Config, conn *websocket.Conn) error 
 		}
 		hb.Docker = dockerStatusAt(dockerSocket) // a /_ping with a one-second limit, so the Docker tab only exists where it can work (D-70)
 		hb.Listeners = collectListeners()        // the ports this host listens on, for the Network tab and the tunnel dialog (D-77)
+		hb.Units = watchedStates(connCtx)        // the states of the units the server asked to watch (D-82)
 		if err := send(connCtx, conn, protocol.TypeHeartbeat, hb); err != nil {
 			return err
 		}
@@ -301,6 +307,14 @@ func readCommands(connCtx, agentCtx context.Context, cfg Config, conn *websocket
 			}
 			// Stopping a service can take seconds: not on the reading goroutine.
 			go runVNCSet(set, nudge)
+		case protocol.TypeWatchSet:
+			var watch protocol.WatchSet
+			if err := json.Unmarshal(env.Data, &watch); err != nil {
+				slog.Warn("bad watch_set message", "err", err)
+				continue
+			}
+			setWatched(watch.Units)
+			nudge() // the states of the new list go out now, not in up to 20 seconds
 		default:
 			slog.Warn("unknown message from the server", "type", env.Type)
 		}

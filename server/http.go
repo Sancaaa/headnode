@@ -161,6 +161,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /api/settings/telegram", s.adminOnly(s.handlePutTelegramSettings))
 	api.HandleFunc("DELETE /api/settings/telegram", s.adminOnly(s.handleDeleteTelegramToken))
 	api.HandleFunc("POST /api/settings/telegram/test", s.adminOnly(s.handleTelegramTest))
+	// The Services tab's Watched list (M16, D-82): the role of a shell on the host, like the tab.
+	api.HandleFunc("GET /api/hosts/{id}/watched", s.handleGetWatched)
+	api.HandleFunc("PUT /api/hosts/{id}/watched/{unit}", s.handlePutWatched)
+	api.HandleFunc("DELETE /api/hosts/{id}/watched/{unit}", s.handleDeleteWatched)
 	api.HandleFunc("GET /api/me/telegram", s.handleGetMyTelegram)
 	api.HandleFunc("POST /api/me/telegram/link", s.handleLinkTelegram)
 	api.HandleFunc("DELETE /api/me/telegram", s.handleUnlinkTelegram)

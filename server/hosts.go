@@ -39,6 +39,12 @@ type host struct {
 	// Whether the current user may send files to this host. The "Send file"
 	// dialog lists only hosts where this is true.
 	CanFilesWrite bool `json:"can_files_write"`
+	// Whether the page offers the Services tab (M16, D-82): the host runs systemd (its last
+	// hello says so) and the user may open a shell on it. ServicesRoot says that its agent runs
+	// as root, so Start, Stop and Restart will work; it is only given with CanServices, because
+	// "the agent is root" is not for people who cannot use the tab.
+	CanServices  bool `json:"can_services"`
+	ServicesRoot bool `json:"services_root"`
 	// nil (JSON null) means the host is in no group: only admins see it.
 	GroupID   *int64  `json:"group_id"`
 	GroupName *string `json:"group_name"`
@@ -359,6 +365,8 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 				// Which account the agent runs as and which others it can act as are for
 				// administrators only: nobody else may use them, and a list of the accounts
 				// of a host is worth hiding from people who cannot (D-73).
+				h.CanServices = h.CanShell && info.Services
+				h.ServicesRoot = h.CanServices && info.User == "root" // before the user is hidden below
 				if !u.IsAdmin {
 					info.User, info.RunAs, info.RunAsDocker = "", nil, nil
 				}

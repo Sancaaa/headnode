@@ -43,7 +43,9 @@ This is the core of the architecture (`D-02`).
 agent ──WS /agent/connect──► server
   → hello      (once at the start: hostname, OS, arch, version)
   → heartbeat  (every 20 s: CPU, RAM, disk, uptime, whether a VNC server runs or can be started, whether Docker is usable)
-  → file_change / docker_change  (what a files or docker session changed, for the audit log, D-37, D-70)
+  → heartbeat's `units`  (M16: the state of each watched service, when the agent could read them)
+  → file_change / docker_change / service_change  (what a files, docker or services session changed, for the audit log, D-37, D-70, D-82)
+  ← watch_set  (M16: the services this host's owner wants watched, at every connection and after every change)
   ← open       (server asks the agent to open a session)
   ← fetch      (server asks the agent to download a file)
   ← vnc_set    (server asks the agent to start or stop the host's VNC server)
@@ -86,6 +88,7 @@ Relay rules:
 | `download` | The server itself (forwarded to the browser as an HTTP response) | Reads a file and sends its bytes | Binary until EOF |
 | `tunnel` | `hnctl` | `net.Dial` to the target `host:port` | Raw binary, both ways |
 | `docker` | Docker tab | Calls the Docker Engine API on `/var/run/docker.sock` (and the `docker compose` CLI for stacks) | JSON request/response, like `files`; needs the role of a shell (the socket is root) |
+| `services` | Services tab | Runs `systemctl` and `journalctl` with separate arguments (`list`, `status`, `logs`; `start`, `stop`, `restart` only when the agent is root) | JSON request/response, like `docker`; needs the role of a shell (names and logs say what runs there) |
 | `listen` | The server itself (never a browser) | Listens on `127.0.0.1:port` and announces each accepted connection | Text: `{"type":"incoming","conn":N}`; the connection's bytes go in an `rconn` session |
 | `rconn` | The server itself | Takes one connection that a `listen` session of the same agent accepted | Raw binary, both ways, like `tunnel` |
 
@@ -138,6 +141,7 @@ host_mutes     agent_id, until, muted_by
 settings       key, value                                    -- admin settings: alert thresholds, the public address, the two dashboard links (never the bot token)
 telegram_links user_id, chat_id, linked_at                   -- one chat per user, one user per chat
 telegram_codes code_hash, user_id, expires_at                -- one-time link code, stored hashed, valid 10 minutes
+watched_services agent_id, unit                              -- the Watched list of the Services tab (M16, D-92); goes with the host
 ```
 
 **Online** status is not stored in the database. It exists only in memory: "is there an open control connection?". `last_seen_at` is written on heartbeat so the dashboard can show "last online 3 hours ago".
@@ -206,10 +210,12 @@ server/                     one package, split by FILE:
   alerts.go, alerts_api.go  the alert rules and their 30-second look; the alerts, ack, mute and settings API (M15)
   telegram.go, telegram_api.go  the bot (polling, a send queue), the token file; linking a user, test, public address (M15)
   links.go                  the links to the other dashboards, set by an admin, shown to everybody (M15, D-90)
+  services.go               the Watched list of a host: the table, its API, and telling the agent (M16, D-92); the session itself is in sessions.go
   audit.go
 agent/                      conn.go (control + reconnect), shell.go, files.go, download.go, fetch.go, tunnel.go, sysinfo.go,
                             docker.go (the session loop and the heartbeat probe), docker_api.go (the Engine API on the socket),
                             docker_compose.go (stacks from labels, the `docker compose` CLI),
+                            services.go (the Services tab's session on `systemctl` and `journalctl`, and the watched units of the heartbeat, M16),
                             runas*.go (which app accounts the agent may act as, and their sudo probe), helper*.go (`headnode-agent helper`, the part
                             that runs as the app account), files_runas.go and transfer_runas.go (the agent's side of a files session, a download and a
                             file send as another account, D-73),

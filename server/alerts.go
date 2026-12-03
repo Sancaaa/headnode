@@ -28,7 +28,12 @@ const (
 	ruleMemoryFull    = "memory_full"
 	ruleTunnelDown    = "tunnel_down"
 	ruleAgentOutdated = "agent_outdated"
+	ruleServiceDown   = "service_down" // a watched systemd service is not active (M16, D-82)
 )
+
+// serviceDownAfter is how long a watched service must be not active before it is an alert. It is
+// not an admin's setting: a minute rides out a restart, and the rule is meant to be quick (D-82).
+const serviceDownAfter = time.Minute
 
 const (
 	severityCritical = "critical"
@@ -279,6 +284,11 @@ func (m *alertManager) evaluate(now time.Time) {
 		if metricRule(a.Rule) && unknown[a.AgentID] {
 			continue
 		}
+		// A watched service of a host that cannot say, or one the host did not report on this
+		// time, stays as it is too (D-82).
+		if a.Rule == ruleServiceDown && (unknown[a.AgentID] || unknown[a.AgentID+"/"+a.Subject]) {
+			continue
+		}
 		if _, err := s.db.Exec(`UPDATE alerts SET resolved_at = ? WHERE id = ?`, now.Unix(), a.ID); err != nil {
 			slog.Error("alerts: resolve", "id", a.ID, "err", err)
 			continue
@@ -322,6 +332,11 @@ func (m *alertManager) look(now time.Time, cfg alertSettings) (want map[alertKey
 		return nil, nil, err
 	}
 	rows.Close()
+
+	watchedBy, err := s.allWatched()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the watched services: %w", err)
+	}
 
 	latest := s.latestAgentVersion()
 	seen := map[string]bool{}
@@ -377,6 +392,32 @@ func (m *alertManager) look(now time.Time, cfg alertSettings) (want map[alertKey
 			}
 		} else {
 			delete(m.since, "mem:"+h.id)
+		}
+
+		// A watched service is down when it is not active for a whole minute (D-82). A unit the
+		// heartbeat does not mention is unknown, not down: the agent did not read the states, or
+		// has not yet heard that the unit was added, and one failed look must not open an alert.
+		states := s.agents.units(h.id)
+		for _, unit := range watchedBy[h.id] {
+			key := "svc:" + h.id + "/" + unit
+			seen[key] = true
+			state, known := states[unit]
+			if !known {
+				unknown[h.id+"/"+unit] = true
+				continue
+			}
+			if state == "active" {
+				delete(m.since, key)
+				continue
+			}
+			began, ok := m.since[key]
+			if !ok {
+				began = now
+				m.since[key] = now
+			}
+			if now.Sub(began) >= serviceDownAfter {
+				want[alertKey{ruleServiceDown, h.id, unit}] = finding{severityWarning, unit + " is " + state}
+			}
 		}
 	}
 

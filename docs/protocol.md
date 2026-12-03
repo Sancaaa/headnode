@@ -36,6 +36,8 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `GET` | `/api/alerts[?all=1]` | The open alerts of the hosts the user may see (with `all=1` also those resolved in the last 7 days) | M15 |
 | `POST` | `/api/alerts/{id}/ack` | Say "I know": the alert is not sent again | M15 |
 | `PUT`, `DELETE` | `/api/hosts/{id}/mute` | `{hours: 1 \| 8 \| 24}`: send nothing about this host for a while / end that | M15 |
+| `GET` | `/api/hosts/{id}/watched` | The host's Watched services, `{units: [...]}` (the role of a shell) | M16 |
+| `PUT`, `DELETE` | `/api/hosts/{id}/watched/{unit}` | Pin / unpin a service; the answer is the whole list | M16 |
 | `GET`, `PUT` | `/api/settings/alerts` | The thresholds of the alert rules (admin) | M15 |
 | `GET`, `PUT`, `DELETE` | `/api/settings/telegram` | The bot token (write-only) and the public address for the links in messages (admin) / remove the token | M15 |
 | `POST` | `/api/settings/telegram/test` | Send a test message to the administrator's own linked chat | M15 |
@@ -79,6 +81,7 @@ Since M2 every `/api/*` route except `POST /api/login` needs a login. The group 
 - `wan_addr` is the address the **server** saw the agent's control connection come from, as of its last connect (§3). `""` if the agent never connected. The agent sends nothing for it. Behind Caddy it is the client address from `X-Forwarded-For`; on a local test it is `127.0.0.1`.
 - `can_shell` says whether the current user may open a terminal on this host (an operator in its group, or an admin). The Hosts page shows its Shell button only when this is true and the host is online. It is computed for the user making the request, so the same host can say `true` to one person and `false` to another.
 - `can_files_write` is the same for sending files and changing them (an operator in its group, or an admin). The Send file dialog lists only hosts where it is true.
+- `can_services` and `services_root` (M16, D-82) are about the Services tab, and computed for the user making the request. `can_services` is `true` when the host runs systemd (its last `hello` said `services`) **and** the user may open a shell on it: the page shows the tab only then. `services_root` says that the agent runs as root (`user` is `root` in its `hello`), so Start, Stop and Restart will work, and the page shows those buttons only then; it is `true` only together with `can_services`, because "the agent is root" is not for people who cannot use the tab (the `info.user` of the same object is still administrators' only). The agent decides for itself whether it changes anything: the flag is only what the page believes.
 - `listeners` (M14, D-77) are the ports the host listens on, from its latest heartbeat (§3), each with a `reach` the server works out from the address: `"host"` (loopback only: `127.0.0.1`, `::1`), `"network"` (every address: `0.0.0.0`, `::`) or `"address"` (one particular address). Like `heartbeat.listeners`, they say which services run on the host, so they are **present only for a user who may open a shell on it, and only while it is online**; for everybody else the key is absent, and the `heartbeat` of the same object never carries them. Example entry: `{"proto":"tcp","addr":"127.0.0.1","port":5432,"name":"postgres","reach":"host"}`.
 
 **Who sees which hosts:** an admin sees every host. Anyone else sees the hosts in groups they belong to, with any role. A host in no group is visible to admins only. `GET /api/hosts/{id}` for a host the user may not see answers `404`, the same as for an id that does not exist, so it does not reveal which hosts exist.
@@ -183,6 +186,13 @@ A tunnel object:
 
 Other audit actions of tunnels, written by the server and not by a person's request: `tunnel_stop_host` (`tunnels=N`: the person at a host closed them, §3 `tunnel_stop`), `tunnel_disable` (`tunnel=3 … reason=…`, expiry included) and `tunnel_down` (a tunnel that was up for a while ended for another reason, with its duration and number of connections, and `reason=` when the agent gave one). The last two have no user: nobody did it. A tunnel that fails the moment it starts (a port in use) shows `error` on the page and writes no line, so a retry every minute does not fill the log. **There is no line per connection** (D-79).
 
+#### The Watched list of the Services tab (M16, D-82, D-92)
+Each host has a short list of **watched** services, kept in the table `watched_services` (`agent_id`, `unit`; it goes with the host), and turned into the `service_down` alert below. It is the server's, not the agent's, so it survives an agent restart.
+
+**`GET /api/hosts/{id}/watched`** → `{"units": ["caddy", "ssh"]}`, sorted, `[]` when empty. **`PUT /api/hosts/{id}/watched/{unit}`** pins a service and **`DELETE`** unpins it; both answer `200` with the **whole list**. The role of a shell on the host, like the tab: `403` for a viewer, `404` for a host the user may not see. A unit is named without `.service`, by the rule of §4 `services` (`protocol.ValidServiceName`, the same one the agent applies): `400` otherwise. A host watches at most **50**: the 51st is `409`. Pinning what is pinned, or unpinning what is not, is not an error and writes no audit line; otherwise the audit actions are `service_watch` and `service_unwatch`, with `unit=<name>`.
+
+After every change, and at every connection of the agent (an empty list too), the server sends the host's agent the whole list as `watch_set` (§3), if the agent said `services` in its `hello`; to one that did not it sends nothing.
+
 #### Alerts (M15, D-80, D-87)
 The server looks at every host **every 30 seconds** and keeps one row per rule, host and subject for as long as something is wrong; it resolves by itself, nobody closes an alert. The rules are fixed; an administrator changes only their thresholds.
 
@@ -192,11 +202,14 @@ The server looks at every host **every 30 seconds** and keeps one row per rule, 
 | `disk_full` | `critical` | the system disk is at least `disk_percent` full (90) | `""` |
 | `memory_full` | `warning` | memory is at least `memory_percent` full (95) for `memory_minutes` (10) | `""` |
 | `tunnel_down` | `warning` | an enabled tunnel (§1, M14) whose two hosts are both online with 0.14.0 or later is not active after `tunnel_minutes` (5); `detail` has its ends and what it says (`error: bind: address already in use`). One that waits for an offline host is that host's alert, not this one. The alert belongs to the **source** host | the tunnel's id |
+| `service_down` | `warning` | a **watched** service (M16, below) is not `active` for a whole minute in a row (not an administrator's setting: a minute rides out a restart); `detail` is `caddy is failed`. A unit the heartbeat does not mention is *unknown*, not down: the agent could not read the states, or has not heard yet that the unit was added | the unit's name |
 | `agent_outdated` | `info` | the host's agent is older than the newest one in the server's agents folder; shown, **never sent** | `""` |
 
-With no heartbeat (the host is offline, or has just connected) `disk_full` and `memory_full` have no answer, so an open one stays open and no new one is opened.
+With no heartbeat (the host is offline, or has just connected) `disk_full` and `memory_full` have no answer, so an open one stays open and no new one is opened. The same for `service_down`, for the host and for each unit the heartbeat did not report. It resolves when the unit is `active` again **or when nobody watches it any more** (unpinned).
 
-**`GET /api/alerts[?all=1]`** → an array, open alerts first and then the newest: `{id, rule, severity, host, host_name, subject, detail, opened_at, resolved_at, acked_by, acked_at, muted_until}`. `resolved_at`, `acked_at` and `muted_until` are `null` when they do not apply; `acked_by` is a username or `""`. A user gets only the alerts of hosts they may see (`can(…, view)`, so a viewer too); an administrator gets all. Resolved alerts are kept for 7 days.
+**`service_down` is only for people with the role of a shell on the host** (an operator of its group, or an administrator): the name of a watched service says what runs there, which a viewer is not told anywhere else (the listening ports, the states, D-77, D-82). So for this rule `GET /api/alerts`, the ack (`404` for a viewer, as for an alert that is not there) and the Telegram message all ask for that role instead of only seeing the host. Every other rule stays as it was.
+
+**`GET /api/alerts[?all=1]`** → an array, open alerts first and then the newest: `{id, rule, severity, host, host_name, subject, detail, opened_at, resolved_at, acked_by, acked_at, muted_until}`. `resolved_at`, `acked_at` and `muted_until` are `null` when they do not apply; `acked_by` is a username or `""`. A user gets only the alerts of hosts they may see (`can(…, view)`, so a viewer too; `service_down` needs the role of a shell, below); an administrator gets all. Resolved alerts are kept for 7 days.
 
 **`POST /api/alerts/{id}/ack`** → the alert. Anyone who may see the host; `404` for an alert that is not there or whose host the user may not see (the same answer), `409` for one that is resolved already. The first person to ack stays on record; acking again is not an error and writes no second line. The alert stays open until it resolves, and is shown muted. Audit `alert_ack`.
 
@@ -469,9 +482,11 @@ Only one control connection per agent is kept. If the same agent connects again,
   "cpu_model": "Intel(R) Core(TM) i5-12400", "cpu_cores": 12,
   "mem_total": 16523436032,
   "lan_ips": ["192.168.10.2"],
-  "user": "hn-agent", "run_as": ["app1", "app2"], "run_as_docker": []
+  "user": "hn-agent", "run_as": ["app1", "app2"], "run_as_docker": [],
+  "services": true
 }}
 ```
+`services` (M16, D-82, agent 0.15.0) is `true` when the host booted with systemd (`/run/systemd/system` is a directory, the test `sd_booted()` makes), so the Services tab can work there. It is absent from an older agent's hello, from a Windows agent's and from a Linux host without systemd, which all read as `false`.
 `user`, `run_as` and `run_as_docker` (M13, D-73, agent 0.13.0, Linux only) are about running as an app account. `user` is the account the agent runs as. `run_as` is the accounts it can act as **right now**: not the `-run-as` list of its unit, but the ones of that list that passed every check at start (they exist; none is uid 0, the agent's own account or in the `sudo`, `wheel` or `admin` group) **and** a probe, `sudo -n -u NAME -- <agent program> helper ping`, which proves the sudoers rule works. The whole list is empty unless the agent program and the folder it is in belong to root and cannot be written to by group or others (the log says why when it is not). `run_as_docker` is the part of `run_as` that is in the `docker` group. All three are absent from an older agent's hello, and from a Windows agent's. The server cleans the lists (plain account names only, never `root`, each once, at most 32), keeps the `run_as` of the **open** connection in memory, and accepts a `run_as` in a session only if it is in that list (§4). This is additive, so `protocol` stays `1`.
 
 If `protocol` does not match, the server closes the connection with reason `"protocol mismatch"`.
@@ -489,7 +504,8 @@ A **Windows** agent (D-47) sends the same two messages with `"os": "windows"`. I
   "vnc": true, "vnc_control": true, "vnc_password": "Zx9Qw2Lm",
   "docker": "ok",
   "listeners": [{"proto":"tcp","addr":"127.0.0.1","port":5432,"name":"postgres"},
-                {"proto":"tcp","addr":"0.0.0.0","port":22,"name":"sshd"}]
+                {"proto":"tcp","addr":"0.0.0.0","port":22,"name":"sshd"}],
+  "units": {"caddy": "active", "postgresql": "failed"}
 }}
 ```
 `vnc` is `true` when something accepts connections on `127.0.0.1:5900` on the host (the agent checks once a minute, D-50). The dashboard shows the VNC button and the Screen tab only for hosts where it is `true`. `vnc_control` is `true` when the agent can start and stop the host's VNC server (on Windows a TightVNC service is installed, D-51; on Linux a desktop session is running and `wayvnc` (Wayland) or `x11vnc` (X11) is installed, D-54): the dashboard then offers **Start VNC** and **Stop VNC**. An agent older than 0.8.0 sends neither, which reads as `false`. After a `vnc_set` the agent sends a heartbeat at once, outside the 20-second rhythm, so the new `vnc` value shows up in a few seconds. `vnc_password` (D-64) is the password of the VNC server the agent started: a new random one each time it starts it (TightVNC on Windows, x11vnc on Linux; wayvnc takes none, so it is absent there). It is sent only while `vnc` is `true`. The server keeps it in memory only, removes it from every heartbeat it hands out (the host list and the host page), and gives it only in the reply to a screen tunnel, below.
@@ -497,6 +513,8 @@ A **Windows** agent (D-47) sends the same two messages with `"os": "windows"`. I
 `docker` (M12, D-70) says whether the host has a Docker Engine the agent may use: `"none"` (no socket, or nothing answers on it, or the agent is not on Linux), `"no_access"` (the socket is there but the agent's user may not open it: it is not in the `docker` group) or `"ok"` (`GET /_ping` answered within one second). The agent checks on every heartbeat, so the dashboard learns within 20 seconds that Docker was installed, stopped, or that the user was added to the group (the agent must be restarted for a new group to count). An agent older than 0.12.0 does not send it, which reads as `"none"`. It is passed through unchanged in the `heartbeat` of the host objects (§1), and the Hosts page shows the Docker tab for `"ok"` and `"no_access"`.
 
 `listeners` (M14, D-77) are the ports the host listens on, as the host itself knows them: **every TCP port in the listening state and every bound UDP port, on every address**, sorted by port (then protocol, then address), at most **200** (the lowest ports are kept). Each entry has `proto` (`"tcp"` or `"udp"`), `addr` (the address it is bound to: `127.0.0.1`, `0.0.0.0`, `::`, `192.168.1.5`…), `port`, and optionally `name` and `tunnel`. What can reach a port follows from its address; the agent only reports the address, and the server works out the rest. `name` is the program that owns the port, and is **left out when the agent may not look**: on Linux it comes from `/proc/<pid>/comm` of the process holding the socket, found through `/proc/<pid>/fd`, which an agent that is not root cannot read for another account's process (D-48), so such a port is listed without a name (this includes Docker's userland proxy, `docker-proxy`, which runs as root); on Windows it comes from the process list and the name is the program's file (`sshd.exe`). `tunnel: true` marks a port that is one of the agent's own `listen` sessions (§4), so a tunnel is not mistaken for a service. Linux reads `/proc/net/tcp`, `tcp6`, `udp` and `udp6`; Windows calls `GetExtendedTcpTable` and `GetExtendedUdpTable`. The list is **an empty array** for a host with no listening ports and **`null`** (or absent) for an agent older than 0.14.0, and the server never gives it to a user who may not open a shell on the host: it says which services run there.
+
+`units` (M16, D-82, agent 0.15.0) are the states of the units the server asked this agent to watch with `watch_set` (below): for each, the word `systemctl is-active` prints (`active`, `inactive`, `failed`, `activating`, `deactivating`…; a unit that does not exist says `inactive`). One `systemctl is-active -- a.service b.service …` per heartbeat, limited to 5 seconds. The agent leaves `units` **out** when nothing is watched and when the answer cannot be trusted (`systemctl` did not run, or printed a different number of lines than the units asked): the server must read "absent" as "I do not know", never as "down", so that one failed look does not open an alert. Exit status 3, which `is-active` gives when some unit is not active, is the answer and not a failure.
 
 The server treats the agent as **dead** if no message at all arrives within 60 seconds, and closes the connection. This is the only liveness mechanism. There is no separate ping/pong.
 
@@ -520,6 +538,13 @@ Not reported: reads (`list`, `stat`, `home`, `props`), and any change a read-onl
 {"type":"docker_change","data":{"session_id":"s_3a7c…","op":"remove","command":"docker rm web","ok":false,"error":"You cannot remove a running container 3f2a…. Stop the container before attempting removal or force remove"}}
 ```
 `op` is `start`, `stop`, `restart`, `remove`, `remove_image`, `prune` or `stack`. `command` is the CLI form of what was done or tried (the same text the answer to the browser carries). `error` is Docker's own message (or the last lines of `docker compose`'s stderr, at most 200 characters here) and appears only when `ok` is false. The report says **what** happened and never **who** did it: the server finds the user from `session_id`, which it created for that user, and drops a report whose session id is unknown, is not a `docker` session, or was opened on another agent (it keeps the owner of an ended `docker` session for 5 minutes, like `files`). Not reported: reads (`containers`, `inspect`, `logs`, `images`, `volumes`, `networks`, `stacks`), and a request the agent refused **before** calling Docker (a bad name, an unknown stack): nothing was attempted. The server records each one as the audit action `docker_<op>` with `command=<command>` and, on failure, ` FAILED: <error>`.
+
+**`service_change`** (M16, D-82): what one change in a `services` session did, sent after it ran, **whether systemd accepted it or refused it**. The same role `docker_change` has for the Docker tab.
+```json
+{"type":"service_change","data":{"session_id":"s_3a7c…","op":"restart","unit":"caddy","command":"systemctl restart caddy.service","ok":true}}
+{"type":"service_change","data":{"session_id":"s_3a7c…","op":"stop","unit":"caddy","command":"systemctl stop caddy.service","ok":false,"error":"Failed to stop caddy.service: Unit caddy.service not loaded."}}
+```
+`op` is `start`, `stop` or `restart`; `unit` is the name without `.service`; `command` is the CLI form (the same text the answer to the browser carries); `error` is systemctl's own message (the last 4 KB of its error output) and appears only when `ok` is false. It says **what** happened and never **who** did it: the server finds the user from `session_id`. Not reported: reads (`list`, `status`, `logs`), and a request the agent refused **before** calling systemctl (a bad unit name, an agent that is not root, the agent's own unit): nothing was attempted. The server's side (the audit action `service_<op>`) is in §4 `services`.
 
 **`tunnel_stop`** (M14, D-78): the person at the host asked for every tunnel on it to be closed (the tray's "Close all tunnels" on Windows, `sudo headnode tunnels stop` on Linux). It has no data: it is about the host that sends it.
 ```json
@@ -560,9 +585,15 @@ Then it answers with `fetch_result`, whose `error` is short plain text (`"permis
 ```
 `enabled: false` stops the VNC service **and** sets it to start only by hand, so it does not come back at the next boot and use the resources again. `enabled: true` sets it to start at boot and starts it now. There is no reply: success or failure shows in the next heartbeat's `vnc`, and a failure is logged on the host. An agent without a controllable VNC server (`vnc_control` false) ignores the message with a warning in its log; an agent older than 0.8.0 logs "unknown message".
 
+**`watch_set`** (M16, D-82): the units this host's owner wants watched.
+```json
+{"type":"watch_set","data":{"units":["caddy","postgresql","actions.runner.acme-web.runner-1"]}}
+```
+Unit names without `.service`. The list **replaces** the old one; an empty list stops watching. The agent drops a name that is not the name of a service (the pattern of §4 `services`), a repeat, and everything past **50**, because it trusts nobody, then sends a heartbeat at once so that the new `units` arrive in seconds. The list is kept in the agent's memory only, so the server sends it again after every connection (a restarted agent knows nothing). An agent older than 0.15.0 logs "unknown message".
+
 ## 4. Sessions
 
-`POST /api/hosts/{id}/sessions` with `{"kind": "...", "params": {...}}` → `201 {"id":"s_…"}`. `"shell"` (M3), `"files"` (M4), `"tunnel"` (M5) and `"docker"` (M12) exist so far. `"listen"` and `"rconn"` (M14) are kinds the agent serves but that no client asks for: the server opens them itself. A `files` reply also has `"readonly"`, see below. A `tunnel` reply whose target port is `5900` also has `"vnc_password"` when the host reported one (D-64): the dashboard's viewer logs in with it by itself. The reply is `Cache-Control: no-store`, and the password is never written to the audit log.
+`POST /api/hosts/{id}/sessions` with `{"kind": "...", "params": {...}}` → `201 {"id":"s_…"}`. `"shell"` (M3), `"files"` (M4), `"tunnel"` (M5), `"docker"` (M12) and `"services"` (M16) exist so far. `"listen"` and `"rconn"` (M14) are kinds the agent serves but that no client asks for: the server opens them itself. A `files` reply also has `"readonly"`, see below. A `tunnel` reply whose target port is `5900` also has `"vnc_password"` when the host reported one (D-64): the dashboard's viewer logs in with it by itself. The reply is `Cache-Control: no-store`, and the password is never written to the audit log.
 
 | Status | When |
 |---|---|
@@ -747,6 +778,31 @@ What each operation does, and what it checks (the agent checks everything the br
 - `stack` runs the `docker compose` CLI, with separate arguments and never through a shell: `docker compose -p <project> --project-directory <dir> -f <file> … down | up -d | restart`. **The browser sends only the project name**, which must match a stack that exists right now; the directory and files come from the labels of its containers, and a missing file is answered with a clear error before anything runs. `recycle` is `down` and then `up -d`, with **no `-v`** unless `"volumes":true` was sent (then `down -v`, which deletes the stack's named volumes: the page says so): named volumes keep their data across a `down` without `-v`. `volumes` is refused with `up` and `restart`.
 
 Anything beyond this is out of scope: no force, no redeploy with another tag, no rollback, no build or pull, no `exec`.
+
+### `services` (M16, D-82, agent 0.15.0)
+- **Opening it.** The browser asks with `{"kind":"services","params":{}}` and gets `201 {"id":"s_…"}`. It needs the **same role as a shell** (`operator`, or admin): the list of services and the logs say what runs on the host and what it prints, and a restart is a change, so there is no read-only variant for a viewer (`403`; `404` for a host the user may not see). Any `params` are ignored, and a `run_as` is `400` ("run_as is only for terminal, file and Docker sessions"): the agent changes services as itself or not at all. `409` when the host is offline; **`400` when it is online and cannot serve the tab**: its `hello` did not say `services` (no systemd, an agent older than 0.15.0, or a Windows agent, whose claim the server does not believe). The session lives on the role of a shell, so it ends if the user loses it. The audit log has `session_open` / `session_close` with `kind=services`.
+- **Changes are audited by the server** from the agent's `service_change` (§3), as the session's user: `service_start`, `service_stop` or `service_restart`, with `unit=<name>` and, on failure, ` FAILED: <systemd's message>` (cut at 200 characters, control characters removed). The server drops a report whose session is unknown, is not a `services` session or was opened on another agent, one with an operation that is not a change, and one whose unit is not a service name (it keeps the owner of an ended session for 5 minutes, like `docker`).
+- The session is for the **Services** tab: the host's systemd services, read with `systemctl` and `journalctl`, and started, stopped or restarted **only when the agent runs as root**. Text-frame request/response with an `id`, exactly like `docker` above: a frame that is not valid JSON gets `{"ok":false,"error":"invalid request"}`, an unknown `op` is `"unknown operation"`, a failed request never ends the session, answers come back in the order they finish, and at most **4** run at once. Every answer, success or refusal, carries `"command"`: the CLI form of what was done or tried. The agent reports each **change** as a `service_change` on the control connection (§3). No `run_as`, and the agent ignores any `params`.
+- **Names.** A unit is named **without** `.service`, with the characters systemd allows in a service name: `^[a-zA-Z0-9][a-zA-Z0-9:_.@\\-]*$`, at most 200. It must not end in `.service` and must not be a template (`name@.service`; an instance such as `getty@tty1` is fine). Starting with a letter or a digit means a name can never look like an option. The agent adds `.service` itself, so only a service is ever touched, never a mount, a socket or a timer. Anything else is answered `"ok":false` with the reason, **nothing is run** and nothing is reported.
+- **Commands** are run with separate arguments and never through a shell, with `LC_ALL=C`, no colours and no pager, so that the messages the agent looks for are the ones it gets. Reads are limited to 15 seconds, a change to 60.
+- `list` is `systemctl list-units --type=service --all` **and** `systemctl list-unit-files --type=service`, merged by name and sorted: an inactive service is not loaded, so `list-units` alone hides most of a host's services. Each entry has `name`, `description`, `load` (`loaded`, `not-found`, `masked`, or `not-loaded` for a unit file systemd has not loaded), `active` (`active`, `inactive`, `failed`, `activating`…), `sub` (`running`, `exited`, `dead`, `failed`…) and `enabled` (the unit file's state: `enabled`, `disabled`, `static`, `masked`… or `""`). Template units are left out.
+- `status` is `systemctl show` of one unit: the same fields as above plus `since` (when it entered its state, as systemd prints it, `""` when it never ran), `main_pid` (0 for none), `memory` (bytes; 0 when systemd does not account for it) and `unit_file` (the path). A unit that does not exist is `"there is no service named …"`.
+- `logs` is `journalctl -u <unit>.service -n <tail> --no-pager -o short-iso`: `tail` is 1 to 2000 (default 200), at most 1 MB (`"truncated":true` when the beginning was cut; the newest lines are kept). An agent whose account may not read the system journal (not in `systemd-journal` or `adm`) gets nothing from journalctl but a hint, so the agent answers `"ok":false` with the fix: `sudo usermod -aG systemd-journal <user>`, then restart the agent.
+- `start`, `stop` and `restart` are `systemctl <op> <unit>.service`, **only if the agent's effective user is root**, and `"ok":false` with `"this agent does not run as root, so it can only look at services…"` otherwise (D-82: the owner chose to refuse rather than add a second sudoers rule next to D-74's). The agent checks this itself whatever the server believes. It also **refuses the agent's own unit** (`headnode-agent`): a stop would cut the host off from the dashboard, and a restart would kill the call that asked for it half way. systemctl's own refusal is passed on unchanged.
+
+```json
+→ {"id":1,"op":"list"}
+← {"id":1,"ok":true,"command":"systemctl list-units --type=service --all","services":[
+     {"name":"caddy","description":"Caddy web server","load":"loaded","active":"failed","sub":"failed","enabled":"enabled"}]}
+→ {"id":2,"op":"status","unit":"caddy"}
+← {"id":2,"ok":true,"command":"systemctl status caddy","status":{"name":"caddy","description":"Caddy web server",
+     "load":"loaded","active":"active","sub":"running","enabled":"enabled","since":"Tue 2026-12-01 10:00:00 UTC",
+     "main_pid":812,"memory":52428800,"unit_file":"/lib/systemd/system/caddy.service"}}
+→ {"id":3,"op":"logs","unit":"caddy","tail":200}
+← {"id":3,"ok":true,"command":"journalctl -u caddy.service -n 200 --no-pager","logs":"2026-12-01T10:00:00+0000 host caddy[812]: …","truncated":false}
+→ {"id":4,"op":"restart","unit":"caddy"}
+← {"id":4,"ok":true,"command":"systemctl restart caddy.service"}
+```
 
 ## 5. WebSocket close codes
 
