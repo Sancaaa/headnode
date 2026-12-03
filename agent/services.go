@@ -292,19 +292,20 @@ func parseUnitList(out string) []protocol.Service {
 	return list
 }
 
-type unitFile struct{ name, state string }
+// unitFileEntry is one line of `list-unit-files`. Not called unitFile: service.go has a function by that name.
+type unitFileEntry struct{ name, state string }
 
 // parseUnitFiles reads `systemctl list-unit-files --no-legend`: UNIT FILE, STATE and (on newer
 // systemd) PRESET.
-func parseUnitFiles(out string) []unitFile {
-	var list []unitFile
+func parseUnitFiles(out string) []unitFileEntry {
+	var list []unitFileEntry
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
 		if name, ok := serviceFromUnit(fields[0]); ok {
-			list = append(list, unitFile{name: name, state: fields[1]})
+			list = append(list, unitFileEntry{name: name, state: fields[1]})
 		}
 	}
 	return list
