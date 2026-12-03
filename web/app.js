@@ -4250,8 +4250,8 @@ function mountServices(host, box) {
     if (!mayChange(s.name) || s.missing || s.name === SERVICE_SELF) return [];
     if (s.active === 'active' || s.active === 'activating') {
       return [
-        iconOnly('Stop', ICON_STOP, () => changeDialog(s, 'stop'), 'docker-act-primary'),
         iconOnly('Restart', ICON_REFRESH, () => changeDialog(s, 'restart')),
+        iconOnly('Stop', ICON_STOP, () => changeDialog(s, 'stop'), 'docker-act-primary'),
       ];
     }
     return [iconOnly('Start', ICON_PLAY, () => startService(s), 'docker-act-primary')];
@@ -4329,7 +4329,7 @@ function mountServices(host, box) {
           s.description ? h('div', { class: 'sub' }, s.description) : null),
         h('td', { class: isFailed(s) ? 'danger-text' : null }, stateText(s)),
         h('td', { class: 'sub' }, s.enabled || '—'),
-        h('td', { class: 'col-act' }, h('div', { class: 'docker-actions' }, pinButton(s), ...changeButtons(s))))))));
+        h('td', { class: 'col-act' }, h('div', { class: 'docker-actions' }, ...changeButtons(s), pinButton(s))))))));
   }
 
   // ---- one service: Status | Logs
@@ -4349,7 +4349,7 @@ function mountServices(host, box) {
         h('div', { class: 'docker-detail-meta sub' },
           h('span', { class: isFailed(s) ? 'danger-text' : null }, stateText(s)),
           s.description ? h('span', {}, s.description) : null)),
-      h('div', { class: 'docker-detail-actions' }, pinButton(s), ...changeButtons(s)));
+      h('div', { class: 'docker-detail-actions' }, ...changeButtons(s), pinButton(s)));
     const detailTabs = h('div', { class: 'docker-tabs', role: 'tablist' },
       [{ id: 'status', label: 'Status' }, { id: 'logs', label: 'Logs' }].map((t) => {
         const btn = h('button', {
