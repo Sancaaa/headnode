@@ -16,7 +16,7 @@ import (
 
 const usage = `usage:
   headnode-agent enroll -server URL -token TOKEN [-config agent.json]
-  headnode-agent run [-config agent.json] [-run-as NAME,NAME]
+  headnode-agent run [-config agent.json] [-run-as NAME,NAME] [-service-control NAME,NAME]
   headnode-agent service install [-config FILE] [-user NAME]
                                                   start at boot: a systemd service on Linux (needs root),
                                                   a Windows service on Windows (needs Administrator).
@@ -28,6 +28,11 @@ const usage = `usage:
                                                   account NAME. Restarts the agent
   headnode-agent remove NAME...                   (Linux, root) take such an account away again
   headnode-agent user                             (Linux) list the accounts added with "add"
+  headnode-agent allow-service NAME...            (Linux, root: sudo headnode allow-service caddy) let the dashboard
+                                                  start, stop and restart the service NAME although the agent is
+                                                  not root, through one sudoers rule. Restarts the agent
+  headnode-agent deny-service NAME...             (Linux, root) take such a service away again
+  headnode-agent allowed-services                 (Linux) list the services added with "allow-service"
   headnode-agent tunnels [stop]                   (Linux) list the tunnels that start at this host; "stop" (root:
                                                   sudo headnode tunnels stop) closes all tunnels to and from it
                                                   and keeps them closed until turned on again in the dashboard
@@ -74,6 +79,15 @@ func main() {
 	case "user":
 		if err := agent.ListRunAs(os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "user:", err)
+			os.Exit(1)
+		}
+	case "allow-service":
+		accountsCommand(agent.AllowServices, os.Args[2:])
+	case "deny-service":
+		accountsCommand(agent.DenyServices, os.Args[2:])
+	case "allowed-services":
+		if err := agent.ListServiceControl(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "allowed-services:", err)
 			os.Exit(1)
 		}
 	case "tunnels":
@@ -210,6 +224,7 @@ func runCommand(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	config := fs.String("config", "agent.json", "credentials file written by enroll")
 	runAsList := fs.String("run-as", "", "(Linux) app accounts an administrator may act as, separated by commas; the service unit sets it")
+	serviceControlList := fs.String("service-control", "", "(Linux) services a non-root agent may start, stop and restart through sudo, separated by commas; the service unit sets it")
 	fs.Parse(args)
 
 	cfg, err := agent.LoadConfig(*config)
@@ -217,6 +232,9 @@ func runCommand(args []string) {
 		log.Fatal(err)
 	}
 	if cfg.RunAs, err = agent.ParseRunAs(*runAsList); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.ServiceControl, err = agent.ParseServiceControl(*serviceControlList); err != nil {
 		log.Fatal(err)
 	}
 

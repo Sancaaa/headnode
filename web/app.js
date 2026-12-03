@@ -4068,8 +4068,13 @@ function mountServices(host, box) {
   let detailTail = 200;
   let detailSeq = 0;
 
-  // Start, Stop and Restart only where the agent is root (D-82). The agent decides again by itself.
-  const canChange = Boolean(host.services_root);
+  // Start, Stop and Restart where the agent is root (D-82), or, for an agent that is not, for the
+  // services root allowed on the host with `sudo headnode allow-service` (M17, D-93). The agent
+  // decides again by itself: this only keeps the page from offering what would be refused.
+  const isRoot = Boolean(host.services_root);
+  const allowed = new Set(host.services_control || []);
+  const mayChange = (name) => isRoot || allowed.has(name);
+  const sudoPrefix = isRoot ? '' : 'sudo '; // what a non-root agent really runs
 
   const message = h('div', { class: 'docker-message' });
   const summary = h('div', { class: 'docker-summary sub' });
@@ -4082,9 +4087,12 @@ function mountServices(host, box) {
   const tableWrap = h('div');
   // replaceChildren turns a null into the text "null", so the optional note is added only when there is one.
   box.replaceChildren(bar, message);
-  if (!canChange) {
-    box.append(h('p', { class: 'sub' },
-      'This agent does not run as root, so services can be looked at but not started, stopped or restarted.'));
+  if (!isRoot) {
+    box.append(h('p', { class: 'sub' }, allowed.size > 0
+      ? 'This agent does not run as root: it can start, stop and restart only the services root allowed on this host (' +
+        [...allowed].join(', ') + '). To allow another, run on the host: sudo headnode allow-service NAME'
+      : 'This agent does not run as root, so services can be looked at but not started, stopped or restarted. ' +
+        'To allow one, run on the host: sudo headnode allow-service NAME'));
   }
   box.append(tabsBar, filtersBar, tableWrap);
 
@@ -4225,7 +4233,7 @@ function mountServices(host, box) {
       title: label + ' ' + s.name,
       danger: true,
       submitLabel: label,
-      fields: [h('p', {}, text), h('pre', { class: 'docker-command' }, '$ systemctl ' + op + ' ' + s.name + '.service')],
+      fields: [h('p', {}, text), h('pre', { class: 'docker-command' }, '$ ' + sudoPrefix + 'systemctl ' + op + ' ' + s.name + '.service')],
       onSubmit: async () => {
         const result = await attempt(op, { unit: s.name });
         if (!result.ok) return failureText(result);
@@ -4236,9 +4244,10 @@ function mountServices(host, box) {
     });
   }
 
-  // The change buttons of one service; none unless the agent is root, and none for the agent's own unit.
+  // The change buttons of one service; none unless the agent is root or root allowed this service,
+  // and none for the agent's own unit.
   function changeButtons(s) {
-    if (!canChange || s.missing || s.name === SERVICE_SELF) return [];
+    if (!mayChange(s.name) || s.missing || s.name === SERVICE_SELF) return [];
     if (s.active === 'active' || s.active === 'activating') {
       return [
         iconOnly('Stop', ICON_STOP, () => changeDialog(s, 'stop'), 'docker-act-primary'),

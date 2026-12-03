@@ -401,6 +401,11 @@ type Hello struct {
 	// Services says that this host runs systemd, so the Services tab can work (M16, D-82). An
 	// agent older than 0.15.0 does not send it, which reads as false.
 	Services bool `json:"services,omitempty"`
+	// ServiceControl is the services a non-root agent may start, stop and restart through sudo
+	// (M17, D-93): the ones root named with `sudo headnode allow-service` that passed the agent's
+	// own sudo probe, never the raw list. An agent that is root, one older than 0.16.0 and a
+	// Windows agent send none. The server shows it to the people who may use the tab, never in `info`.
+	ServiceControl []string `json:"service_control,omitempty"`
 }
 
 // Heartbeat is sent every 20 seconds. Sizes are in bytes.

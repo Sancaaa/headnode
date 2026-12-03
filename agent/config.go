@@ -22,6 +22,11 @@ type Config struct {
 	// this agent may be asked to act as. It comes from the service unit, which only root
 	// can edit, and never from this file or the server.
 	RunAs []string `json:"-"`
+
+	// ServiceControl is the list from the `-service-control` flag of `run` (M17, D-93): the
+	// services a non-root agent may start, stop and restart through sudo. Like RunAs it comes
+	// from the unit, which only root can edit, and never from this file or the server.
+	ServiceControl []string `json:"-"`
 }
 
 // LoadConfig reads the file that Enroll wrote.

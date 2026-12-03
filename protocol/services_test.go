@@ -49,4 +49,12 @@ func TestServicesFieldsAreAbsentWhenEmpty(t *testing.T) {
 	if strings.Contains(string(hello), `"services"`) {
 		t.Errorf("hello without services: %s", hello)
 	}
+	// M17: a root agent, an agent older than 0.16.0 and a Windows agent send no list.
+	if strings.Contains(string(hello), `"service_control"`) {
+		t.Errorf("hello without service_control: %s", hello)
+	}
+	var withList Hello
+	if err := json.Unmarshal([]byte(`{"service_control":["caddy","ssh"]}`), &withList); err != nil || len(withList.ServiceControl) != 2 {
+		t.Errorf("hello with a list: %+v, err %v", withList, err)
+	}
 }

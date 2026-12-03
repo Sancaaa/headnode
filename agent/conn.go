@@ -50,8 +50,10 @@ import (
 // no number of its own. 0.15.0 adds the `services` session and `service_change` report, the
 // `watch_set` command and the `units` of the heartbeat, and `services` in hello (D-82): an older
 // agent answers "unsupported session kind" and ignores `watch_set`, so the server only uses
-// them with this version or later.
-const Version = "0.15.0"
+// them with this version or later. 0.16.0 lets a non-root agent start, stop and restart the
+// services root named with `sudo headnode allow-service` (`-service-control`, `service_control`
+// in hello, D-93): an older agent refuses every change when it is not root, and sends no list.
+const Version = "0.16.0"
 
 const (
 	heartbeatInterval = 20 * time.Second
@@ -85,6 +87,8 @@ func Run(ctx context.Context, cfg Config) error {
 	startLatestWatcher(ctx, cfg) // Windows: the newest version, for the tray icon's Update item (D-68)
 	publishTunnels()             // an empty list: whatever an earlier run left behind is no longer true
 	watchTunnelSignal(ctx)       // Linux: `sudo headnode tunnels stop` arrives as a signal (D-78)
+	// Once, before the first hello: the services root allowed, probed (M17, D-93).
+	setupServiceControl(cfg.ServiceControl)
 
 	attempt := 0
 	for {
@@ -168,6 +172,8 @@ func connect(ctx context.Context, cfg Config) (*websocket.Conn, error) {
 	hello.User, hello.RunAs, hello.RunAsDocker = runAsHello()
 	// Whether the Services tab can work here (D-82): Linux booted with systemd.
 	hello.Services = servicesSupported && systemdRunning()
+	// The services a non-root agent may change through sudo (D-93): only the ones that passed its probe.
+	hello.ServiceControl = serviceControlHello()
 
 	url := wsURL(cfg.Server, "/agent/connect")
 

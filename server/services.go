@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"headnode/protocol"
 )
@@ -11,6 +12,26 @@ import (
 // The Services tab's server side (M16, D-82, D-91): the units a host's owner wants watched. The
 // tab itself is a session the agent serves (sessions.go); what lives here is the list, which is
 // kept on the server so that it survives an agent restart, and is told to the agent.
+
+// cleanServiceControl keeps the names of a hello's service_control that are the name of one
+// service, once each and at most as many as a host may watch (M17, D-93). It is nil for a host
+// that did not say it runs systemd: such a host has no tab, so nothing is offered for it. The
+// agent applies a stricter rule of its own; this is what the server will pass on to a page.
+func cleanServiceControl(names []string, services bool) []string {
+	if !services {
+		return nil
+	}
+	var out []string
+	for _, name := range names {
+		if !protocol.ValidServiceName(name) || slices.Contains(out, name) {
+			continue
+		}
+		if out = append(out, name); len(out) == protocol.MaxWatched {
+			break
+		}
+	}
+	return out
+}
 
 // watchedUnits is the host's watched units, sorted. It is [] and not nil, so JSON says [].
 func (s *Server) watchedUnits(hostID string) ([]string, error) {

@@ -46,6 +46,8 @@ type unitSettings struct {
 	config string   // the credentials file
 	user   string   // the account the agent runs as; "" when the unit has no User= line (root)
 	runAs  []string // the accounts of -run-as
+	// the services of -service-control (M17, D-93): the ones a non-root agent may change through sudo
+	services []string
 }
 
 // readUnit reads the unit install wrote. errNoService when there is none.
@@ -85,6 +87,12 @@ func parseUnit(text string) (unitSettings, error) {
 						return unitSettings{}, fmt.Errorf("the -run-as list of %s: %w", unitPath(), err)
 					}
 					unit.runAs = list
+				case "-service-control":
+					list, err := ParseServiceControl(fields[i+1])
+					if err != nil {
+						return unitSettings{}, fmt.Errorf("the -service-control list of %s: %w", unitPath(), err)
+					}
+					unit.services = list
 				}
 			}
 		}
@@ -127,7 +135,14 @@ func writeSudoersRule(exe, agentUser string, accounts []string) error {
 
 	rule := "Defaults!" + exe + " !requiretty\n" +
 		agentUser + " ALL=(" + strings.Join(accounts, ",") + ") NOPASSWD: " + exe + " helper *\n"
-	tmp := sudoersFile + ".new." + strconv.Itoa(os.Getpid())
+	return installSudoersFile(sudoersFile, rule)
+}
+
+// installSudoersFile puts a sudoers rule in place safely. It is written to a file next to its
+// place (sudo ignores a name with a dot, so a half written file is never read), checked with
+// visudo, and moved in with the right owner and mode.
+func installSudoersFile(dest, rule string) error {
+	tmp := dest + ".new." + strconv.Itoa(os.Getpid())
 	// Closed to everyone but root while it is written.
 	if err := os.WriteFile(tmp, []byte(rule), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", tmp, err)
@@ -142,8 +157,22 @@ func writeSudoersRule(exe, agentUser string, accounts []string) error {
 	if err := os.Chmod(tmp, 0o440); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, sudoersFile); err != nil {
-		return fmt.Errorf("put %s in place: %w", sudoersFile, err)
+	if err := os.Rename(tmp, dest); err != nil {
+		return fmt.Errorf("put %s in place: %w", dest, err)
+	}
+	return nil
+}
+
+// writeUnitAndRestart puts the unit text in place and restarts the agent to pick it up: what
+// `add`, `remove`, `allow-service` and `deny-service` all end with.
+func writeUnitAndRestart(text string) error {
+	if err := os.WriteFile(unitPath(), []byte(text), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", unitPath(), err)
+	}
+	for _, args := range [][]string{{"daemon-reload"}, {"restart", serviceName}} {
+		if err := systemctl(args...); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -273,17 +302,14 @@ func applyRunAs(out io.Writer, unit unitSettings, list []string) error {
 	}
 	// The unit is written again from what was read, the way install writes it, so a line
 	// somebody added to it by hand is not kept.
-	text, err := unitFile(unit.exe, unit.config, unit.user, list)
+	next := unit
+	next.runAs = list // the services of the unit stay as they were
+	text, err := unitFileFor(next)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(unitPath(), []byte(text), 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", unitPath(), err)
-	}
-	for _, args := range [][]string{{"daemon-reload"}, {"restart", serviceName}} {
-		if err := systemctl(args...); err != nil {
-			return err
-		}
+	if err := writeUnitAndRestart(text); err != nil {
+		return err
 	}
 
 	if len(list) == 0 {

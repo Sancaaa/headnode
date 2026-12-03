@@ -88,7 +88,7 @@ Relay rules:
 | `download` | The server itself (forwarded to the browser as an HTTP response) | Reads a file and sends its bytes | Binary until EOF |
 | `tunnel` | `hnctl` | `net.Dial` to the target `host:port` | Raw binary, both ways |
 | `docker` | Docker tab | Calls the Docker Engine API on `/var/run/docker.sock` (and the `docker compose` CLI for stacks) | JSON request/response, like `files`; needs the role of a shell (the socket is root) |
-| `services` | Services tab | Runs `systemctl` and `journalctl` with separate arguments (`list`, `status`, `logs`; `start`, `stop`, `restart` only when the agent is root) | JSON request/response, like `docker`; needs the role of a shell (names and logs say what runs there) |
+| `services` | Services tab | Runs `systemctl` and `journalctl` with separate arguments (`list`, `status`, `logs`; `start`, `stop`, `restart` when the agent is root, or through `sudo` for the services root allowed, D-93) | JSON request/response, like `docker`; needs the role of a shell (names and logs say what runs there) |
 | `listen` | The server itself (never a browser) | Listens on `127.0.0.1:port` and announces each accepted connection | Text: `{"type":"incoming","conn":N}`; the connection's bytes go in an `rconn` session |
 | `rconn` | The server itself | Takes one connection that a `listen` session of the same agent accepted | Raw binary, both ways, like `tunnel` |
 
@@ -216,6 +216,7 @@ agent/                      conn.go (control + reconnect), shell.go, files.go, d
                             docker.go (the session loop and the heartbeat probe), docker_api.go (the Engine API on the socket),
                             docker_compose.go (stacks from labels, the `docker compose` CLI),
                             services.go (the Services tab's session on `systemctl` and `journalctl`, and the watched units of the heartbeat, M16),
+                            servicecontrol.go (`sudo headnode allow-service`: the sudoers rule and the list on the unit, and the agent's check of it, M17),
                             runas*.go (which app accounts the agent may act as, and their sudo probe), helper*.go (`headnode-agent helper`, the part
                             that runs as the app account), files_runas.go and transfer_runas.go (the agent's side of a files session, a download and a
                             file send as another account, D-73),

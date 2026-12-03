@@ -45,6 +45,10 @@ type host struct {
 	// "the agent is root" is not for people who cannot use the tab.
 	CanServices  bool `json:"can_services"`
 	ServicesRoot bool `json:"services_root"`
+	// The services a non-root agent may change through sudo (M17, D-93), from its hello. Only
+	// given with CanServices, and never in Info: what root allowed on a host is not for people
+	// who cannot use the tab.
+	ServicesControl []string `json:"services_control,omitempty"`
 	// nil (JSON null) means the host is in no group: only admins see it.
 	GroupID   *int64  `json:"group_id"`
 	GroupName *string `json:"group_name"`
@@ -367,6 +371,10 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 				// of a host is worth hiding from people who cannot (D-73).
 				h.CanServices = h.CanShell && info.Services
 				h.ServicesRoot = h.CanServices && info.User == "root" // before the user is hidden below
+				if h.CanServices {
+					h.ServicesControl = info.ServiceControl
+				}
+				info.ServiceControl = nil
 				if !u.IsAdmin {
 					info.User, info.RunAs, info.RunAsDocker = "", nil, nil
 				}

@@ -21,12 +21,15 @@ func fakeSystem(t *testing.T, root bool) (calls *[]string) {
 		t.Skip("the service is Linux only (D-12)")
 	}
 	oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown, oldSudoers := unitDir, isRoot, executable, systemctl, lookupUser, chownFile, sudoersFile
+	oldServicesSudoers := servicesSudoersFile
 	t.Cleanup(func() {
 		unitDir, isRoot, executable, systemctl, lookupUser, chownFile, sudoersFile = oldDir, oldRoot, oldExe, oldCtl, oldLookup, oldChown, oldSudoers
+		servicesSudoersFile = oldServicesSudoers
 	})
 
 	unitDir = t.TempDir()
 	sudoersFile = filepath.Join(t.TempDir(), "headnode-agent")
+	servicesSudoersFile = filepath.Join(t.TempDir(), "headnode-agent-services")
 	isRoot = func() bool { return root }
 	executable = func() (string, error) { return "/usr/local/bin/headnode-agent", nil }
 	// One account exists, alice (uid 1000). Nothing is really chowned.

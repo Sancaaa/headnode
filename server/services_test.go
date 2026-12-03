@@ -220,6 +220,64 @@ func TestHostListSaysWhoMayUseTheServicesTab(t *testing.T) {
 	}
 }
 
+// M17, D-93: the services root allowed on a host with a non-root agent are for the people who may
+// use the tab. A viewer is not told, and nobody finds them in `info`.
+func TestAllowedServicesAreOnlyForPeopleWhoMayUseTheTab(t *testing.T) {
+	w := newPermWorld(t)
+	hello := servicesHello("hn-agent")
+	// Dirty on purpose: a name that is not one service, a repeat and a template.
+	hello.ServiceControl = []string{"caddy", "ssh", "caddy", "../etc/passwd", "getty@.service", "-h"}
+	connectAgentAs(t, w, "web-01", hello)
+
+	type host struct {
+		ID              string          `json:"id"`
+		ServicesControl []string        `json:"services_control"`
+		Info            json.RawMessage `json:"info"`
+	}
+	find := func(who string) host {
+		var hosts []host
+		if code := getJSON(t, w.clients[who], w.srv, "/api/hosts", &hosts); code != http.StatusOK {
+			t.Fatalf("%s: status = %d", who, code)
+		}
+		for _, h := range hosts {
+			if h.ID == w.hosts["web-01"] {
+				return h
+			}
+		}
+		t.Fatalf("%s does not see web-01", who)
+		return host{}
+	}
+
+	for _, who := range []string{"alice", "root"} {
+		h := find(who)
+		if got := strings.Join(h.ServicesControl, ","); got != "caddy,ssh" {
+			t.Errorf("%s: services_control = %q, want caddy,ssh cleaned", who, got)
+		}
+		if strings.Contains(string(h.Info), "service_control") {
+			t.Errorf("%s: info has the list: %s", who, h.Info)
+		}
+	}
+	if h := find("bob"); len(h.ServicesControl) != 0 || strings.Contains(string(h.Info), "service_control") {
+		t.Errorf("a viewer was told: %+v", h)
+	}
+}
+
+func TestCleanServiceControl(t *testing.T) {
+	if got := cleanServiceControl([]string{"caddy"}, false); got != nil {
+		t.Errorf("a host without systemd: %v", got)
+	}
+	if got := cleanServiceControl(nil, true); len(got) != 0 {
+		t.Errorf("nothing: %v", got)
+	}
+	var many []string
+	for i := 0; i < protocol.MaxWatched+10; i++ {
+		many = append(many, "unit"+strconv.Itoa(i))
+	}
+	if got := cleanServiceControl(many, true); len(got) != protocol.MaxWatched {
+		t.Errorf("%d kept, want %d", len(got), protocol.MaxWatched)
+	}
+}
+
 // The states of the watched services say what runs on the host: like the listening ports, they
 // are not in the host list for anybody.
 func TestWatchedStatesAreNotInTheHostList(t *testing.T) {

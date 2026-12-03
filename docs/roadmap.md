@@ -4,7 +4,7 @@ Each milestone is a **vertical slice**: it ends with a demo that runs end to end
 
 Feature codes (`A1`, `B2`, …) refer to the MeshCentral feature list chosen at the start of the project.
 
-**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). **M14 (tunnels between hosts, D-77 to D-79) is done**: the owner ran its tests and closed it on 2026-12-03 (the agent is 0.14.0). **M15 (alerts, Telegram and the Overview, D-80, D-81, D-87 to D-89) is built and waits for its tests** (every item below is checked, the "Done when" line is not yet): it changes the server and the web page only, no agent. **M16 (systemd services, D-82, D-91, D-92) is built and waits for its tests** (started 2026-12-03, written in four parts, finished 2026-12-04; every item below is checked, the "Done when" line is not yet, and the checks need a real Linux host). It changes the agent (0.15.0), the server and the web page. What may come next is in "After the MVP" at the end.
+**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). **M14 (tunnels between hosts, D-77 to D-79) is done**: the owner ran its tests and closed it on 2026-12-03 (the agent is 0.14.0). **M15 (alerts, Telegram and the Overview, D-80, D-81, D-87 to D-89) is built and waits for its tests** (every item below is checked, the "Done when" line is not yet): it changes the server and the web page only, no agent. **M16 (systemd services, D-82, D-91, D-92) is built and waits for its tests** (started 2026-12-03, written in four parts, finished 2026-12-04; every item below is checked, the "Done when" line is not yet, and the checks need a real Linux host). It changes the agent (0.15.0), the server and the web page. **M17 (changing services without root, D-93) is built and waits for its tests**, below; it was asked for on 2026-12-04, after M16 was written. What may come next is in "After the MVP" at the end.
 
 ---
 
@@ -328,7 +328,21 @@ Built in four parts, in this order: **Part 1, the agent and the protocol** (the 
 5. Restart the agent while a service is stopped: the alert stays open (unknown is not down), and the Watched list is still there.
 6. With an agent that **is** root: Restart works and the audit log has *Service restarted* by that user; Stop of `headnode-agent` has no button. A viewer's `GET /api/hosts/{id}/watched` is `403`.
 
-Not in M16: Windows services, editing unit files, enabling or disabling units at boot, timers and sockets, restart for a non-root agent (through sudo: a sudoers rule like D-74's would be its own decision).
+Not in M16: Windows services, editing unit files, enabling or disabling units at boot, timers and sockets, restart for a non-root agent (done afterwards as M17, D-93).
+
+
+## M17 — start, stop and restart services without root (D-93)
+The idea: M16's tab is for looking on every host whose agent is not root (the usual one, D-48). Here root on the host says, **one service at a time**, that the dashboard may also start, stop and restart it, through one exact sudoers rule, the way `sudo headnode add` does it for run-as accounts (D-74).
+
+- [x] `sudo headnode allow-service NAME...`, `sudo headnode deny-service NAME...` and `headnode allowed-services`: names checked first (one service's name, only letters, digits and `_ . @ -`, not `headnode-agent`, and a unit that systemd knows), then `/etc/sudoers.d/headnode-agent-services` (checked with `visudo`, `root:root 0440`), the unit's `-service-control` list, `daemon-reload` and a restart of the agent
+- [x] The rule has, for each service, **exactly** `systemctl start`, `stop` and `restart` of that one unit as root, with the arguments spelled out: no wildcard, no `enable`, no other unit
+- [x] The agent (0.16.0) probes each listed service with `sudo -n -l …` when it starts, says the ones that pass in `hello` (`service_control`), changes only those through `sudo -n -- <systemctl> <op> NAME.service`, and refuses every other with the command that allows it; it still never touches its own unit, and a root agent needs no list
+- [x] The list survives an install again (an update), a new agent account (the rule names the account), a run-as `add` or `remove`, and an agent that becomes root drops it; `service uninstall` removes the rule
+- [x] The server keeps the cleaned names and gives them to the people who may use the tab as `services_control`, never in `info`; the page offers the three buttons for a service when the agent is root or the service is in the list, and shows `sudo systemctl …` in the dialog, and one line saying how to allow more
+
+**Done when:** on a host whose agent is not root, the tab has no Start, Stop or Restart; after `sudo headnode allow-service caddy` the agent restarts, the tab shows the buttons for `caddy` and for nothing else, Restart works and the audit log has it under that user, and the command shown starts with `sudo`; a request for `ssh` over the API is refused by the agent with the command that would allow it; `sudo headnode deny-service caddy` takes the buttons away and removes the rule file; `sudo -l -U <agent user>` shows only the three commands of `caddy`.
+
+Not in M17: `enable` and `disable` at boot, a polkit rule, letting the dashboard edit the list, a wildcard rule for all services.
 
 ---
 

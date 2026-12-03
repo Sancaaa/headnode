@@ -98,7 +98,17 @@ The design is in [roadmap.md](roadmap.md) (M16) and D-82, D-91, D-92. What it me
   ```
 
   `<user>` is the `User=` line of the agent's unit (`systemctl cat headnode-agent`). Reading the system journal shows what every service on the host printed, so grant it per host, where you want the logs.
-- **Start, Stop and Restart need an agent that runs as root.** The agent checks that for itself, so the buttons are not even shown to a non-root agent. The usual install runs the agent as a normal account (D-48), so by default the tab is for looking and watching; on a host where you want to fix things from the dashboard, the agent must run as root, which is root-by-another-road for everyone who may open a terminal there. You decide that for each host. The agent never stops or restarts its own `headnode-agent` unit, whatever the account.
+- **Start, Stop and Restart need root's say-so, one service at a time (M17, D-93).** The usual install runs the agent as a normal account (D-48), so by default the tab is for looking and watching, and no buttons show. To let the dashboard change a service, run on the host, as root:
+
+  ```sh
+  sudo headnode allow-service caddy       # and more than one: sudo headnode allow-service caddy ssh
+  sudo headnode deny-service caddy        # take one away again
+  headnode allowed-services               # what is on the list now (no root needed)
+  ```
+
+  `allow-service` checks the name (it must be a service systemd knows, so a typo is caught here), writes `/etc/sudoers.d/headnode-agent-services` with **exactly** `systemctl start`, `stop` and `restart` of that service as root and nothing else (no `enable`, no other service, no wildcard; `visudo` checks it before it is put in place), puts the name on the agent's unit and **restarts the agent** (terminals and transfers running at that moment end; the host is back in a few seconds). The dashboard then offers the three buttons for those services only, and the dialog shows the `sudo systemctl …` command it will run. Installing or updating the agent again keeps the list, and `service uninstall` removes the rule.
+
+  What it means: **whoever controls the agent's account can start, stop and restart those services as root**, with or without the dashboard, so use the dedicated agent account of the *Run as* section here, and allow services one by one: stopping `ssh` or a network service can lock people out. The agent never stops or restarts its own `headnode-agent` unit, and refuses `allow-service` for it. An agent that runs as root needs none of this and changes every service itself, which is root by another road for everyone who may open a terminal there: you decide that for each host. The list needs agent 0.16.0 or later; an older agent ignores it.
 - **Watched** is kept by the server (in its database, with the backup of Checklist) and sent to the agent at every connection, so it survives a restart of either. A host watches at most 50 services. A watched service that is not `active` for one minute opens a *service down* alert (warning), sent to Telegram like the others, to people with the role of a shell on that host; it closes by itself when the service is back or no longer watched. A service the agent cannot read the state of (it was just added, or the look failed) is *unknown* and never raises an alert.
 - **A self-hosted runner** needs nothing else: pin `actions.runner.*` (the exact unit name, see **All**) as Watched.
 

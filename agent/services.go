@@ -24,9 +24,9 @@ import (
 // `journalctl`. Every command is run with separate arguments and never through a shell
 // (CLAUDE.md), and a unit name is checked against a strict pattern before it gets near one.
 //
-// Starting, stopping and restarting work only when the agent runs as root. A non-root agent
-// cannot change system services, and the owner chose to refuse rather than add a second
-// sudoers rule next to D-74's.
+// Starting, stopping and restarting work when the agent runs as root, or, for a non-root agent,
+// only for the services root allowed on the host with `sudo headnode allow-service` (M17, D-93,
+// servicecontrol.go). The owner first chose to refuse a non-root agent outright (D-82).
 
 // servicesSupported says whether this agent has anything to do with systemd: only Linux. A
 // variable, not a constant, so a test on another system can switch it on.
@@ -180,6 +180,9 @@ func (s *servicesSession) run(ctx context.Context, req *protocol.ServicesRequest
 			resp.Command = fmt.Sprintf("journalctl -u %s.service -n %d --no-pager", req.Unit, req.Tail)
 		default:
 			resp.Command = "systemctl " + req.Op + " " + req.Unit + ".service"
+			if !runningAsRoot() {
+				resp.Command = "sudo " + resp.Command // what a non-root agent really runs (D-93)
+			}
 		}
 	default:
 		return resp, refuse("unknown operation")
@@ -213,13 +216,19 @@ func (s *servicesSession) run(ctx context.Context, req *protocol.ServicesRequest
 	return resp, err
 }
 
-// checkMayChange is the rule of D-82: only a root agent changes services. It is checked here,
+// checkMayChange is the rule of D-82 and D-93: a root agent, or a service root allowed. It is checked here,
 // on the host, whatever the server believes, because the agent trusts nobody. It also keeps
 // the agent from stopping the very service that carries this session: that would cut the host
 // off from the dashboard, and a restart would kill the call that asked for it half way.
 func checkMayChange(unit string) error {
-	if !runningAsRoot() {
-		return refuse("this agent does not run as root, so it can only look at services: use the Shell tab to change one")
+	// Root changes every service. An agent that is not root changes only the ones root allowed on
+	// this host (M17, D-93), which passed a sudo probe when the agent started.
+	if !runningAsRoot() && !serviceControlAllowed(unit) {
+		if allowed := serviceControlHello(); len(allowed) > 0 {
+			return refuse("this agent does not run as root, and %s is not one of the services root allowed on this host (%s). To allow it, run on the host: sudo headnode allow-service %s",
+				unit, strings.Join(allowed, ", "), unit)
+		}
+		return refuse("this agent does not run as root, so it can only look at services. To let the dashboard change one, run on the host: sudo headnode allow-service %s", unit)
 	}
 	if unit == serviceName {
 		return refuse("%s is the agent itself: change it from the host (sudo headnode update, or systemctl in the Shell tab)", unit)
@@ -386,7 +395,17 @@ func journalHintError() error {
 // changeService runs `systemctl start|stop|restart <unit>.service`. Anything systemctl says
 // about a failure is passed on.
 func changeService(ctx context.Context, op, name string) error {
-	_, errText, err := runCommand(ctx, "systemctl", op, name+".service")
+	program, args := "systemctl", []string{op, name + ".service"}
+	if !runningAsRoot() {
+		// Not root: through the one sudo rule that names exactly this command (M17, D-93). The
+		// arguments are separate, and the path is the one the rule was written with.
+		sudo, ctl := serviceControlPrograms()
+		if sudo == "" || ctl == "" {
+			return refuse("sudo is not set up for this agent: run on the host: sudo headnode allow-service %s", name)
+		}
+		program, args = sudo, []string{"-n", "--", ctl, op, name + ".service"}
+	}
+	_, errText, err := runCommand(ctx, program, args...)
 	if err != nil {
 		return systemctlError(op+" "+name, errText, err)
 	}

@@ -303,6 +303,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		// systemd is Linux only too.
 		hello.Services = false
 	}
+	hello.ServiceControl = cleanServiceControl(hello.ServiceControl, hello.Services)
 
 	// Store our own re-encoding of the decoded struct, not the raw bytes, so
 	// only known fields end up in the database.

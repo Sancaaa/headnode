@@ -29,7 +29,11 @@ var (
 	// The rule `sudo headnode add` writes for run-as (M13, D-73, D-74). The running agent
 	// never writes it (it is root's policy), and the service uninstall removes it.
 	sudoersFile = "/etc/sudoers.d/headnode-agent"
-	isRoot      = func() bool { return os.Geteuid() == 0 }
+	// The rule `sudo headnode allow-service` writes (M17, D-93): the services a non-root agent
+	// may start, stop and restart. A file of its own, so that run-as and this can each be
+	// changed without touching the other.
+	servicesSudoersFile = "/etc/sudoers.d/headnode-agent-services"
+	isRoot              = func() bool { return os.Geteuid() == 0 }
 	// executable is where this program really is (links followed), so the unit
 	// starts the program itself and not a link that may point somewhere else later.
 	executable = func() (string, error) {
@@ -79,6 +83,13 @@ func unitPath() string {
 // purpose, which the install script can tell from an older unit that had no such
 // line and so never made a choice.
 func unitFile(exe, config, runUser string, runAs []string) (string, error) {
+	return unitFileFor(unitSettings{exe: exe, config: config, user: runUser, runAs: runAs})
+}
+
+// unitFileFor is unitFile for everything a unit carries: it also writes the services of
+// `-service-control` (M17, D-93), which, like the run-as accounts, only root can change.
+func unitFileFor(u unitSettings) (string, error) {
+	exe, config, runUser := u.exe, u.config, u.user
 	identity := ""
 	if runUser != "" {
 		if !userNameRe.MatchString(runUser) {
@@ -89,12 +100,18 @@ func unitFile(exe, config, runUser string, runAs []string) (string, error) {
 	}
 	// Checked here as well as in the flag parser: these names go into a line systemd
 	// reads, and anything but a plain account name could add a setting of its own.
-	if err := checkRunAsNames(runAs); err != nil {
+	if err := checkRunAsNames(u.runAs); err != nil {
+		return "", err
+	}
+	if err := checkServiceControlNames(u.services); err != nil {
 		return "", err
 	}
 	runAsFlag := ""
-	if len(runAs) > 0 {
-		runAsFlag = " -run-as " + strings.Join(runAs, ",")
+	if len(u.runAs) > 0 {
+		runAsFlag = " -run-as " + strings.Join(u.runAs, ",")
+	}
+	if len(u.services) > 0 {
+		runAsFlag += " -service-control " + strings.Join(u.services, ",")
 	}
 	for _, p := range []string{exe, config} {
 		// path, not filepath: a unit holds Linux paths whatever machine this is
@@ -169,7 +186,25 @@ func installSystemdService(configPath, runUser string, runAs []string) error {
 		}
 	}
 
-	unit, err := unitFile(exe, config, runUser, runAs)
+	// The services of `sudo headnode allow-service` are kept too (M17, D-93). Their rule names the
+	// agent's account, so it moves with it; an agent that now runs as root needs no list at all.
+	var services []string
+	if old, err := readUnit(); err == nil && len(old.services) > 0 {
+		services = old.services
+		switch {
+		case runUser == "" || runUser == "root":
+			services = nil
+			if err := os.Remove(servicesSudoersFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove %s: %w", servicesSudoersFile, err)
+			}
+		case old.user != runUser:
+			if err := writeServicesSudoersRule(runUser, services); err != nil {
+				return err
+			}
+		}
+	}
+
+	unit, err := unitFileFor(unitSettings{exe: exe, config: config, user: runUser, runAs: runAs, services: services})
 	if err != nil {
 		return err
 	}
@@ -223,6 +258,10 @@ func uninstallSystemdService() error {
 	// user switch to the app accounts with nothing of ours to explain why (D-73).
 	if err := os.Remove(sudoersFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove %s: %w", sudoersFile, err)
+	}
+	// And the services rule (M17, D-93), for the same reason.
+	if err := os.Remove(servicesSudoersFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", servicesSudoersFile, err)
 	}
 	return systemctl("daemon-reload")
 }
