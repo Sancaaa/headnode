@@ -19,13 +19,14 @@ So the agent opens an outbound connection to a public server, and that connectio
 └───────────┘                          │   ├─ HTTP: UI + API      │                                 │    (host B)    │
                                        │   ├─ agent registry      │                                 └────────────────┘
                                        │   ├─ session relay       │
+                                       │   ├─ alerts, Telegram    │
                                        │   └─ SQLite + file store │
                                        └──────────────────────────┘
 ```
 
 | Component | Responsible for | Not responsible for |
 |---|---|---|
-| **headnode** (server) | User login, storing data, knowing which agents are online, sending commands to agents, connecting sessions | TLS (Caddy's job, `D-07`), executing anything on a host |
+| **headnode** (server) | User login, storing data, knowing which agents are online, sending commands to agents, connecting sessions, noticing when a host is in trouble and telling the people who may see it on Telegram (M15, D-80) | TLS (Caddy's job, `D-07`), executing anything on a host |
 | **headnode-agent** | Reporting host info; running shell, file, tunnel and Docker sessions **only** when the server asks (and, on Linux for administrators, acting as a few app accounts for one session at a time through `sudo` and its own `helper` mode, D-73); starting and stopping the host's VNC server when asked (D-51, D-54); on Linux, talking to the host's Docker Engine on its socket (D-70); on Windows, a tray icon for the person at the machine (D-57) | Storing user data, authorization decisions |
 | **hnctl** | Opening a local port on the laptop and forwarding it through the server to a target host | — |
 | **Caddy** | Let's Encrypt certificates, HTTPS | Application logic |
@@ -131,7 +132,15 @@ files          id, name, size, sha256, uploaded_by, created_at
 audit_log      id, at, user_id, agent_id, action, detail
 tunnels        id, created_by, src_agent_id, src_port, dst_agent_id, dst_port,
                state, reason, note, expires_at, created_at   -- state: 'enabled' | 'stopped_at_host' | 'disabled'
+alerts         id, rule, agent_id, subject, severity, detail, opened_at, resolved_at,
+               acked_by, acked_at, notified                  -- one open row per (rule, agent_id, subject), by a partial unique index
+host_mutes     agent_id, until, muted_by
+settings       key, value                                    -- admin settings: alert thresholds, the public address (never the bot token)
+telegram_links user_id, chat_id, linked_at                   -- one chat per user, one user per chat
+telegram_codes code_hash, user_id, expires_at                -- one-time link code, stored hashed, valid 10 minutes
 ```
+
+`users` also has `infra_url` and `orchestra_url` (M15): each person's links to the other dashboards, `https://` only, empty = none.
 
 **Online** status is not stored in the database. It exists only in memory: "is there an open control connection?". `last_seen_at` is written on heartbeat so the dashboard can show "last online 3 hours ago".
 
@@ -167,6 +176,8 @@ Limitation **accepted** for now: the agent usually runs as root/SYSTEM. Anyone a
 
 **What a tunnel between hosts reaches (M14, D-77, D-35).** Only the **destination's own loopback** (`127.0.0.1:port`), and the source listens on **its own loopback** only, so a tunnel never makes a host listen to its network or reach one. Making one needs the role of a shell on **both** hosts, because the tunnel carries a person from one to the other; the right is checked when it is made, whenever it is brought up and for every connection, so it cannot outlive the creator's role. The bytes go through the server (a hop through the VPS), which moves them without reading them. A person at either host can stop all of them locally (D-78), which is why a tunnel that was closed there stays down until someone enables it again.
 
+**Alerts and Telegram (M15, D-80, D-87, D-88).** The server looks at the hosts every 30 seconds (the heartbeat and the tunnels it already has: no agent change) and opens or resolves alerts; a person sees an alert only for a host they may see. Telegram is **outbound only**: the server calls `https://api.telegram.org` (long polling for `/start <code>`, and sending), so there is no webhook and no new public endpoint. The bot token lives only in the file `<datadir>/telegram-token` (mode `0600`), never in the database, an API answer, a log or the audit; errors from Telegram are stripped of the address that holds it. A link code is random, stored hashed, valid 10 minutes and replaced by the next one. Who gets a message is decided **when it is sent** (the user may still see the host and is not disabled), so a removed role stops the messages at once. **A message leaves our systems**: it names the host and the value (for example the disk percentage) and, if an admin set the public address, links to the host's page; it carries nothing from the host's files or shell. Sending is a queue of 256 and a failed send is logged, not tried again.
+
 **Docker (D-70).** The Docker tab needs the agent's user to be in the `docker` group, and **membership of that group is root on the machine** (a container can mount `/`). On a host where that is granted, the agent is effectively root again, which is the opposite of what D-48 chose for the default; the person decides that per host. For the same reason a `docker` session needs the role of a shell, not a read-only one: even listing containers would leak their environment, and `inspect` hides the values anyway as a second line.
 
 ## 8. Code layout (planned)
@@ -193,6 +204,10 @@ server/                     one package, split by FILE:
   db.go, schema.sql         SQLite access
   enroll.go                 enroll tokens, agent enrollment
   hosts.go                  host list / detail API
+  tunnels.go, tunnels_api.go  tunnels between hosts: bringing them up, the API (M14)
+  alerts.go, alerts_api.go  the alert rules and their 30-second look; the alerts, ack, mute and settings API (M15)
+  telegram.go, telegram_api.go  the bot (polling, a send queue), the token file; linking a user, test, public address (M15)
+  links.go                  each person's links to the other dashboards (M15)
   audit.go
 agent/                      conn.go (control + reconnect), shell.go, files.go, download.go, fetch.go, tunnel.go, sysinfo.go,
                             docker.go (the session loop and the heartbeat probe), docker_api.go (the Engine API on the socket),
@@ -208,4 +223,4 @@ web/                        index.html, *.js, style.css (embedded into the serve
 
 ## 9. Deliberately NOT included yet
 
-RDP in the browser, a shell and file manager on Windows, CCTV, agent auto-update, SSO, multiple servers, plugins, notifications. (Remote desktop **is** included, as VNC: the host runs an ordinary VNC server on its own loopback, the agent's existing tunnel carries it, and noVNC in the dashboard draws it, so no screen code of our own, D-44 and D-49 to D-54, D-65.) Any of these may be added later, but the architecture above is **not** prepared for them in advance (`D-10`). When the time comes, we change the architecture.
+RDP in the browser, a shell and file manager on Windows, CCTV, agent auto-update, SSO, multiple servers, plugins, notifications other than Telegram (M15: no e-mail, Slack or webhooks). (Remote desktop **is** included, as VNC: the host runs an ordinary VNC server on its own loopback, the agent's existing tunnel carries it, and noVNC in the dashboard draws it, so no screen code of our own, D-44 and D-49 to D-54, D-65.) Any of these may be added later, but the architecture above is **not** prepared for them in advance (`D-10`). When the time comes, we change the architecture.

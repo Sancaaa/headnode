@@ -61,11 +61,21 @@ func serve(args []string) {
 		log.Fatal(err)
 	}
 
+	// The bot token lives next to the database, in a file only the server's account may read.
+	// Before RunAlerts: this is what connects the alerts to Telegram.
+	if err := srv.UseDataDir(filepath.Dir(*dbPath)); err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Brings the stored tunnels between hosts up, and keeps them up, until shutdown (M14).
 	go srv.RunTunnels(ctx)
+	// Reads what people write to the bot and sends the alerts (M15), and opens and resolves
+	// the alerts themselves.
+	go srv.RunTelegram(ctx)
+	go srv.RunAlerts(ctx)
 
 	httpServer := &http.Server{
 		Addr:    *addr,

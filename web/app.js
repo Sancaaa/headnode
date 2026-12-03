@@ -3,7 +3,7 @@
 // The whole UI in one file, read top to bottom:
 //   1. helpers          h(), icons, formatting
 //   2. api & dialogs    talking to the server, the pop-up forms
-//   3. pages            Hosts, Host detail, Users, Groups, Group detail
+//   3. pages            Overview, Hosts, Host detail, Users, Groups, Group detail, Settings
 //   4. login & sidebar
 //   5. the loop         pick the page from the URL, fetch, draw, repeat every 2 s
 //
@@ -65,6 +65,22 @@ const ICON_MORE_V = 'M8 3.2v1M8 7.5v1M8 11.8v1';
 const ICON_DOWN = 'M8 3v10M4.5 9.5L8 13l3.5-3.5';
 const ICON_TUNNEL = 'M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3'; // ⇄: traffic both ways
 const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
+
+const ICON_OVERVIEW = 'M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5h-4.5zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5h-4.5z';
+const ICON_SETTINGS = 'M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M9.5 3v3M5.5 10v3';
+const ICON_EXTERNAL = 'M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3A1 1 0 0 1 11 13.5H3.5a1 1 0 0 1-1-1V5A1 1 0 0 1 3.5 4h3';
+
+// An address typed on the Profile is put in an href, so the page checks it again here, whatever the
+// server said: only https. A `javascript:` address in a link would run in headnode's own page (D-81).
+function safeDashboardURL(url) {
+  return typeof url === 'string' && /^https:\/\/[^\s]+$/.test(url) ? url : '';
+}
+
+// A path on the person's own infra-node, or "" when they have not set one.
+function infraLink(path) {
+  const base = safeDashboardURL(me && me.infra_url);
+  return base ? base + path : '';
+}
 
 function button(label, className, onClick) {
   const b = h('button', { class: className, type: 'button' }, label);
@@ -313,6 +329,294 @@ function confirmDialog({ title, message, confirmLabel, onConfirm, onClose = null
       const result = await onConfirm();
       return result.ok ? null : errorText(result);
     },
+  });
+}
+
+// ---------------------------------------------------------- Overview page
+
+// The page after login (M15, D-81): what is wrong now, before the list of what exists. Nothing new on
+// the server: it is made from the answers of five routes the other pages use as well.
+const OVERVIEW_POLL_MS = 5000;
+const ALERT_TITLES = {
+  host_offline: 'Host offline', disk_full: 'Disk full', memory_full: 'Memory full',
+  tunnel_down: 'Tunnel down', agent_outdated: 'Agent outdated',
+};
+const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
+
+function renderOverview() {
+  const box = h('div', {});
+  const updated = h('span', { class: 'sub num' });
+  mountOverview(box, updated);
+  return [pageHead('Overview', 'What needs your attention across every host you can see.', updated), box];
+}
+
+// Draws the page when its data arrives, and again every 5 seconds until the page is left. An answer that
+// did not change is not drawn again (a hover or a selection survives); the minute is part of what is
+// compared because "3 minutes ago" changes without the data changing.
+function mountOverview(box, updated) {
+  let disposed = false;
+  let lastText = null;
+  let answeredAt = 0; // when the last answer came, for "Updated 3 s ago"
+  async function load() {
+    const [hosts, alerts, tunnels, telegram, audit] = await Promise.all([
+      api('GET', '/api/hosts'),
+      api('GET', '/api/alerts'),
+      api('GET', '/api/tunnels'),
+      api('GET', '/api/me/telegram'),
+      isAdmin() ? api('GET', '/api/audit?limit=8') : null, // the audit log is for administrators (M2)
+    ]);
+    if (disposed) return;
+    answeredAt = Date.now();
+    const failed = [hosts, alerts].find((r) => !r.ok);
+    if (failed) {
+      lastText = null;
+      box.replaceChildren(h('div', { class: 'notice' }, errorText(failed)));
+      return;
+    }
+    // Tunnels, Telegram and the log are extras: when one fails the page still shows the rest.
+    const data = {
+      hosts: hosts.data,
+      alerts: alerts.data,
+      tunnels: tunnels.ok ? tunnels.data.tunnels || [] : [],
+      telegram: telegram.ok ? telegram.data : null,
+      audit: audit && audit.ok ? audit.data : null,
+    };
+    const text = JSON.stringify(data) + '@' + Math.floor(Date.now() / 60000);
+    if (text === lastText) return;
+    lastText = text;
+    box.replaceChildren(...overviewNodes(data, load));
+  }
+
+  load();
+  const timer = setInterval(load, OVERVIEW_POLL_MS);
+  const clock = setInterval(() => {
+    if (answeredAt) updated.textContent = 'Updated ' + Math.round((Date.now() - answeredAt) / 1000) + ' s ago';
+  }, 1000);
+  pageSession = {
+    dispose() {
+      disposed = true;
+      clearInterval(timer);
+      clearInterval(clock);
+    },
+  };
+}
+
+function overviewNodes(d, reload) {
+  // "Open alerts" counts what is wrong (critical and warning); the list also shows the info ones, last.
+  const open = d.alerts.filter((a) => a.severity !== 'info');
+  const nodes = [overviewCounts(d, open), h('h2', {}, 'Active alerts'), overviewAlerts(d, reload)];
+  nodes.push(h('h2', {}, 'Hosts'), overviewHosts(d, open));
+  if (d.audit) nodes.push(overviewActivity(d.audit));
+  if (d.telegram) nodes.push(h('h2', {}, 'Notifications'), telegramCard(d.telegram, reload));
+  return nodes;
+}
+
+function overviewCounts(d, open) {
+  const online = d.hosts.filter((host) => host.online).length;
+  const outdated = d.hosts.filter((host) => host.update_available).length;
+  const active = d.tunnels.filter((t) => t.status === 'active').length;
+  const hasCritical = open.some((a) => a.severity === 'critical');
+  const card = (label, value, className, href) =>
+    h(href ? 'a' : 'div', { class: 'count-card' + (className ? ' ' + className : ''), href },
+      h('div', { class: 'count-value num' }, value),
+      h('div', { class: 'sub' }, label));
+  return h('div', { class: 'counts' },
+    card('Hosts online', online + ' of ' + d.hosts.length, '', '#/hosts'),
+    card('Open alerts', String(open.length), hasCritical ? 'danger' : open.length > 0 ? 'warn' : '', null),
+    card('Agents outdated', String(outdated), outdated > 0 ? 'warn' : '', '#/hosts'),
+    card('Tunnels active', active + ' of ' + d.tunnels.length, '', '#/tunnels'));
+}
+
+function overviewAlerts(d, reload) {
+  const open = d.alerts;
+  if (open.length === 0) return h('div', { class: 'empty small' }, 'Nothing needs attention.');
+  const hostById = new Map(d.hosts.map((host) => [host.id, host]));
+  // Worst first, then the newest. Array.sort is stable, so the server's order (newest first) decides ties.
+  const sorted = [...open].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  return h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Severity'),
+      h('th', {}, 'Alert'),
+      h('th', {}, 'Host'),
+      h('th', {}, 'Since'),
+      h('th', { class: 'col-act' }, ''))),
+    h('tbody', {}, sorted.map((a) => {
+      // An acked alert, and one of a muted host, stay in the list but are shown quieter: nothing is sent for them.
+      const quiet = Boolean(a.acked_at || a.muted_until);
+      return h('tr', { class: quiet ? 'static quiet' : 'static' },
+        h('td', {}, h('span', { class: 'tag tag-' + a.severity }, a.severity)),
+        h('td', {},
+          h('div', { class: 'name' }, ALERT_TITLES[a.rule] || a.rule),
+          // The detail can hold text from an agent (an error), so it is a text node like everything else (D-19).
+          h('div', { class: 'sub' }, a.detail),
+          a.acked_at ? h('div', { class: 'sub' }, 'Acked by ' + a.acked_by) : null,
+          a.muted_until ? h('div', { class: 'sub' }, 'Host muted until ' + clockTime(a.muted_until)) : null),
+        h('td', {}, h('a', { href: hostLink(a.host) }, a.host_name)),
+        h('td', { class: 'sub', title: new Date(a.opened_at).toLocaleString() }, relativeTime(a.opened_at)),
+        h('td', { class: 'col-act' }, alertActions(a, hostById.get(a.host), reload)));
+    })));
+}
+
+const clockTime = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+// Ack is for anyone who sees the host. Mute needs the role of a shell on it (the same as a terminal), so
+// the button is only there for people it will work for; the server refuses anyone else all the same.
+function alertActions(a, host, reload) {
+  const actions = [];
+  // An info alert is never sent, so there is nothing to ack or to mute for it.
+  if (a.severity === 'info') return null;
+  if (!a.acked_at) {
+    actions.push(button('Ack', 'btn btn-small', async (event) => {
+      event.target.disabled = true;
+      const result = await api('POST', '/api/alerts/' + a.id + '/ack');
+      // 409: it resolved a moment ago. Nothing to say, the next draw no longer lists it.
+      if (!result.ok && result.status !== 409) messageDialog('Could not acknowledge the alert', errorText(result));
+      reload();
+    }));
+  }
+  if (host && host.can_shell) {
+    if (a.muted_until) {
+      actions.push(button('Unmute', 'btn btn-small', async (event) => {
+        event.target.disabled = true;
+        const result = await api('DELETE', '/api/hosts/' + a.host + '/mute');
+        if (!result.ok) messageDialog('Could not unmute the host', errorText(result));
+        reload();
+      }));
+    } else {
+      actions.push(button('Mute…', 'btn btn-small', () => muteDialog(a, reload)));
+    }
+  }
+  return h('div', { class: 'user-actions' }, actions);
+}
+
+function muteDialog(a, onClose) {
+  const hours = h('select', { class: 'input', name: 'hours' },
+    [1, 8, 24].map((n) => h('option', { value: String(n) }, count(n, 'hour', 'hours'))));
+  openDialog({
+    title: 'Mute ' + a.host_name + '?',
+    fields: [
+      h('p', {}, 'For maintenance: nothing about this host is sent to Telegram while it is muted. ' +
+        'Alerts are still recorded and shown here, and what is still wrong when the time ends is sent then.'),
+      field('For', hours),
+    ],
+    submitLabel: 'Mute',
+    onClose,
+    onSubmit: async () => {
+      const result = await api('PUT', '/api/hosts/' + a.host + '/mute', { hours: Number(hours.value) });
+      return result.ok ? null : errorText(result);
+    },
+  });
+}
+
+// A compact grid: one card per host, the worst first. What an alert is about is shown in its colour, so the
+// eye goes from the alert above to the number that caused it.
+function overviewHosts(d, open) {
+  if (d.hosts.length === 0) {
+    return h('div', { class: 'empty small' }, isAdmin()
+      ? 'No hosts yet. Use "Add host" on the Hosts page to get the command that connects one.'
+      : 'No hosts to show. Ask an administrator to add you to a group.');
+  }
+  const byHost = new Map(); // host id → { rule: severity }
+  for (const a of open) {
+    if (!byHost.has(a.host)) byHost.set(a.host, {});
+    byHost.get(a.host)[a.rule] = a.severity;
+  }
+  const worst = (host) => Math.min(2, ...Object.values(byHost.get(host.id) || {}).map((s) => SEVERITY_RANK[s]));
+  const sorted = [...d.hosts].sort((a, b) => worst(a) - worst(b));
+  return h('div', { class: 'host-grid' }, sorted.map((host) => hostCard(host, byHost.get(host.id) || {}, worst(host))));
+}
+
+function hostCard(host, rules, rank) {
+  const colourOf = (rule) => (rules[rule] === 'critical' ? 'danger' : rules[rule] === 'warning' ? 'warn' : '');
+  const hb = host.heartbeat;
+  const value = (label, pct, rule) =>
+    h('span', { class: colourOf(rule) || usageClass(pct) }, label + ' ' + pct + '%');
+  const status = host.online
+    ? statusText(host)
+    : h('span', { class: colourOf('host_offline') },
+      host.last_seen_at ? 'Offline · ' + relativeTime(host.last_seen_at) : 'Never connected');
+  return h('a', { class: 'host-card' + (host.online ? '' : ' host-card-offline') + (rank === 0 ? ' host-card-critical' : rank === 1 ? ' host-card-warning' : ''), href: hostLink(host.id) },
+    h('div', { class: 'name' }, host.name),
+    h('div', { class: 'sub' }, status),
+    h('div', { class: 'host-card-usage num' }, hb
+      ? [value('CPU', Math.round(hb.cpu_percent), ''), value('RAM', percent(hb.mem_used, hb.mem_total), 'memory_full'),
+        value('Disk', percent(hb.disk_used, hb.disk_total), 'disk_full')]
+      : h('span', { class: 'sub' }, '—')));
+}
+
+// The last few lines of the audit log, for administrators (the log is theirs alone).
+function overviewActivity(entries) {
+  const head = h('div', { class: 'section-head' }, h('h2', {}, 'Recent activity'), h('a', { href: '#/audit' }, 'Audit log →'));
+  if (entries.length === 0) return h('div', {}, head, h('div', { class: 'empty small' }, 'Nothing has been recorded yet.'));
+  return h('div', {}, head, h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', { class: 'col-time' }, 'Time'), h('th', {}, 'User'), h('th', {}, 'Action'), h('th', {}, 'Host'))),
+    h('tbody', {}, entries.map((e) => h('tr', { class: 'static' },
+      h('td', { class: 'col-time sub', title: new Date(e.at).toLocaleString() }, relativeTime(e.at)),
+      h('td', {}, auditUser(e)),
+      h('td', { class: 'name' }, auditLabel(e)),
+      h('td', {}, auditHost(e)))))));
+}
+
+// "Connected" or "Connect Telegram": whether this person gets the alerts in their chat.
+function telegramCard(t, reload) {
+  const card = (...children) => h('div', { class: 'card' }, children);
+  if (!t.available) {
+    return card(
+      h('p', {}, 'Telegram alerts are off.'),
+      isAdmin()
+        ? h('a', { href: '#/settings' }, 'Add the bot token in Settings')
+        : h('p', { class: 'sub' }, 'An administrator can turn them on in Settings.'));
+  }
+  if (t.linked) {
+    return card(
+      h('p', {}, h('span', { class: 'dot' }), 'Telegram: connected. Alerts about the hosts you may see arrive in your chat.'),
+      button('Disconnect', 'btn', async () => {
+        const done = await api('DELETE', '/api/me/telegram');
+        if (!done.ok) messageDialog('Could not disconnect Telegram', errorText(done));
+        reload();
+      }));
+  }
+  return card(
+    h('p', {}, 'Telegram: not connected. Get a message when a host goes offline, fills its disk or loses a tunnel.'),
+    button('Connect Telegram', 'btn btn-primary', () => connectTelegramDialog(reload)));
+}
+
+// Asks the server for a one-time link, and waits (looking every 3 seconds) for the person to press Start in
+// Telegram, so that the dialog can say it worked. Used by the Overview and by the Profile.
+async function connectTelegramDialog(onDone) {
+  const result = await api('POST', '/api/me/telegram/link');
+  if (!result.ok) {
+    messageDialog('Could not connect Telegram', errorText(result));
+    return;
+  }
+  const url = result.data.url;
+  const status = h('p', { class: 'sub' }, 'Waiting for you to press Start in Telegram…');
+  const timer = setInterval(async () => {
+    const mine = await api('GET', '/api/me/telegram');
+    if (mine.ok && mine.data.linked) {
+      status.textContent = 'Connected. Alerts will arrive in this chat.';
+      clearInterval(timer);
+    }
+  }, 3000);
+  openDialog({
+    title: 'Connect Telegram',
+    fields: [
+      h('p', {}, 'Open this link in Telegram and press Start. It works once, for 10 minutes.'),
+      // Only the address of Telegram itself becomes a link; the server builds it, and this is a second look.
+      url.startsWith('https://t.me/')
+        ? h('p', {}, h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Telegram'))
+        : null,
+      h('p', { class: 'mono sub' }, url),
+      status,
+    ],
+    submitLabel: 'Done',
+    cancelLabel: null,
+    onClose: () => {
+      clearInterval(timer);
+      if (onDone) onDone();
+    },
+    onSubmit: async () => null,
   });
 }
 
@@ -701,9 +1005,15 @@ function renderHost(host) {
     button('Edit', 'btn', () => editHostDialog(host)),
     button('Delete', 'btn danger-text', () => deleteHostDialog(host)),
   ] : [];
+  // The person's own infra-node, when they set one on the Profile (D-81): its host list, searched for this
+  // host's name. The two apps match hosts by name, so the host should have the same name in both.
+  const infra = infraLink('/#/hosts?q=' + encodeURIComponent(host.name));
+  if (infra) {
+    actions.unshift(h('a', { class: 'btn', href: infra, target: '_blank', rel: 'noopener noreferrer' }, 'Open in infra-node ↗'));
+  }
 
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null, actions),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'overview'),
@@ -793,7 +1103,7 @@ function deleteHostDialog(host) {
     confirmLabel: 'Delete host',
     onConfirm: async () => {
       const result = await api('DELETE', '/api/hosts/' + host.id);
-      if (result.ok) location.hash = '#/'; // the page it was on no longer exists
+      if (result.ok) location.hash = '#/hosts'; // the page it was on no longer exists
       return result;
     },
   });
@@ -866,7 +1176,7 @@ function renderTerminalPage(host) {
   document.title = host.name + ' · headnode';
   const picker = host.online && !isWindows(host) ? accountPicker(host) : null;
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'terminal', picker),
@@ -1095,7 +1405,7 @@ const VNC_TARGET = '127.0.0.1:5900';
 function renderScreenPage(host) {
   document.title = host.name + ' · headnode';
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'screen'),
@@ -1490,7 +1800,7 @@ function renderFilesPage(host) {
   document.title = host.name + ' · headnode';
   const picker = host.online && !isWindows(host) ? accountPicker(host) : null; // admins only (D-75)
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'files', picker),
@@ -2569,7 +2879,7 @@ function renderDockerPage(host) {
   // reads the stack's files as the account that owns them. Only where Docker is in use.
   const picker = !isWindows(host) && host.online && host.can_shell && state === 'ok' ? accountPicker(host) : null;
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'docker', picker),
@@ -3750,7 +4060,7 @@ function renderTunnelsPage(data) {
 function renderHostTunnelsPage(host) {
   document.title = host.name + ' · headnode';
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'tunnels'),
@@ -3877,6 +4187,13 @@ function tunnelActions(t, reload) {
   actions.push(
     button('Note', 'link-button', () => editTunnelNoteDialog(t, reload)),
     button('Delete', 'link-button danger-text', () => deleteTunnelDialog(t, reload)));
+  // Opens infra-node's "add a host" form already filled in: the machine's name, this server's loopback and
+  // the port the tunnel listens on (deploy.md). It sends nothing: the person looks at it and presses Save there.
+  const add = infraLink('/#/hosts/add?name=' + encodeURIComponent(t.dst_name) +
+    '&address=127.0.0.1&port=' + encodeURIComponent(t.src_port));
+  if (add) {
+    actions.unshift(h('a', { class: 'link-button', href: add, target: '_blank', rel: 'noopener noreferrer' }, 'Add to infra-node ↗'));
+  }
   return h('div', { class: 'user-actions' }, actions);
 }
 
@@ -4102,7 +4419,7 @@ async function addTunnelDialog({ src = '', dst = '', dstPort = '', onClose = nul
 function renderNetworkPage(host) {
   document.title = host.name + ' · headnode';
   const page = [
-    h('a', { class: 'back', href: '#/' }, '← Hosts'),
+    h('a', { class: 'back', href: '#/hosts' }, '← Hosts'),
     pageHead(host.name, null),
     h('div', { class: 'status' }, statusText(host)),
     hostTabs(host, 'network'),
@@ -4314,6 +4631,8 @@ function renderProfile() {
   document.title = 'Profile · headnode';
   const sessionsBox = h('div', {});
   queueMicrotask(() => loadSessions(sessionsBox));
+  const telegramBox = h('div', { class: 'profile-form' });
+  queueMicrotask(() => loadMyTelegram(telegramBox));
   return [
     pageHead('Profile', 'Your own account.', null),
     h('div', { class: 'profile-head' },
@@ -4327,6 +4646,10 @@ function renderProfile() {
     profilePasswordForm(() => loadSessions(sessionsBox)),
     h('h2', {}, 'Two-factor authentication'),
     profileTOTPSection(),
+    h('h2', {}, 'Telegram'),
+    telegramBox,
+    h('h2', {}, 'Other dashboards'),
+    profileLinksForm(),
     h('h2', {}, 'Where you are logged in'),
     sessionsBox,
   ];
@@ -4473,6 +4796,196 @@ async function loadSessions(box) {
           reload();
         })))))),
     h('div', { class: 'profile-actions' }, signOutOthers));
+}
+
+// ------------------------------------------------------------ Settings page
+
+// For administrators (M15, D-80): the thresholds of the alert rules, and the Telegram bot. The server
+// checks every value again; the limits here only save a trip.
+function renderSettings(alertSettings) {
+  document.title = 'Settings · headnode';
+  const telegramBox = h('div', {});
+  queueMicrotask(() => loadTelegramSettings(telegramBox));
+  return [
+    pageHead('Settings', 'What headnode watches, and where it tells you.'),
+    h('h2', {}, 'Alert thresholds'),
+    alertSettingsForm(alertSettings),
+    h('h2', {}, 'Telegram'),
+    telegramBox,
+  ];
+}
+
+function alertSettingsForm(current) {
+  const number = (name, min, max) => h('input', {
+    class: 'input', name, type: 'number', min: String(min), max: String(max), step: '1', required: '', value: String(current[name]),
+  });
+  const inputs = {
+    offline_minutes: number('offline_minutes', 1, 1440),
+    disk_percent: number('disk_percent', 1, 100),
+    memory_percent: number('memory_percent', 1, 100),
+    memory_minutes: number('memory_minutes', 1, 1440),
+    tunnel_minutes: number('tunnel_minutes', 1, 1440),
+  };
+  const message = formMessage();
+  const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
+  const form = h('form', { class: 'settings-form' },
+    field('Host offline after (minutes without a connection)', inputs.offline_minutes),
+    h('div', { class: 'settings-pair' },
+      field('Disk full at (percent)', inputs.disk_percent),
+      field('Memory full at (percent)', inputs.memory_percent)),
+    field('Memory must stay full for (minutes)', inputs.memory_minutes),
+    field('Tunnel down after (minutes not active)', inputs.tunnel_minutes),
+    message, save);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    const body = {};
+    for (const [name, input] of Object.entries(inputs)) body[name] = Number(input.value);
+    const result = await api('PUT', '/api/settings/alerts', body);
+    save.disabled = false;
+    message.show(result.ok ? 'Saved. The next check, within 30 seconds, uses these.' : errorText(result), !result.ok);
+  });
+  return form;
+}
+
+// The bot token is write-only: the server never says it, so this page can only set or remove it.
+async function loadTelegramSettings(box) {
+  const result = await api('GET', '/api/settings/telegram');
+  if (!result.ok) {
+    box.replaceChildren(h('div', { class: 'form-error' }, errorText(result)));
+    return;
+  }
+  const t = result.data;
+  const reload = () => loadTelegramSettings(box);
+
+  const tokenInput = h('input', {
+    class: 'input', name: 'token', type: 'password', autocomplete: 'new-password', spellcheck: 'false',
+    placeholder: '123456:ABC-DEF…', required: '',
+  });
+  const tokenMessage = formMessage();
+  const tokenSave = h('button', { class: 'btn btn-primary', type: 'submit' }, t.configured ? 'Replace token' : 'Save token');
+  const tokenForm = h('form', { class: 'settings-form' },
+    field('Bot token, from BotFather. It is kept in a private file on the server and cannot be read back.', tokenInput),
+    tokenMessage, tokenSave);
+  tokenForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    tokenSave.disabled = true;
+    const saved = await api('PUT', '/api/settings/telegram', { token: tokenInput.value.trim() });
+    tokenSave.disabled = false;
+    if (!saved.ok) {
+      tokenMessage.show(errorText(saved), true);
+      return;
+    }
+    reload(); // draws the new state, with the bot's name
+  });
+
+  const urlInput = h('input', {
+    class: 'input', name: 'public_url', type: 'url', maxlength: '2048', autocomplete: 'off',
+    placeholder: location.origin, value: t.public_url || '',
+  });
+  const urlMessage = formMessage();
+  const urlSave = h('button', { class: 'btn', type: 'submit' }, 'Save address');
+  const urlForm = h('form', { class: 'settings-form' },
+    field('Address of this dashboard, for the link in each message (empty: no link).', urlInput),
+    urlMessage, urlSave);
+  urlForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    urlSave.disabled = true;
+    const saved = await api('PUT', '/api/settings/telegram', { public_url: urlInput.value.trim() });
+    urlSave.disabled = false;
+    if (!saved.ok) {
+      urlMessage.show(errorText(saved), true);
+      return;
+    }
+    urlInput.value = saved.data.public_url;
+    urlMessage.show('Saved.', false);
+  });
+
+  const nodes = [
+    h('p', {}, t.configured
+      ? h('span', {}, h('span', { class: 'dot' }), 'A bot token is set' + (t.bot ? ' (the bot is @' + t.bot + ')' : '') + '.')
+      : 'No bot token yet. Make a bot with BotFather in Telegram, then paste its token below.'),
+    tokenForm,
+  ];
+  if (t.configured) {
+    const testMessage = formMessage();
+    const test = button('Send a test message', 'btn', async (event) => {
+      event.target.disabled = true;
+      const sent = await api('POST', '/api/settings/telegram/test');
+      event.target.disabled = false;
+      testMessage.show(sent.ok ? 'Sent. Look in your own Telegram chat.' : errorText(sent), !sent.ok);
+    });
+    const remove = button('Remove token…', 'btn danger-text', () => confirmDialog({
+      title: 'Remove the bot token?',
+      message: 'No more messages are sent. People who connected Telegram stay connected, so adding a token again needs nobody to do it twice.',
+      confirmLabel: 'Remove token',
+      onConfirm: () => api('DELETE', '/api/settings/telegram'),
+      onClose: reload,
+    }));
+    nodes.push(h('div', { class: 'profile-actions' }, test, ' ', remove), testMessage);
+  }
+  nodes.push(urlForm);
+  box.replaceChildren(...nodes);
+}
+
+// ---------------------------------------------------- Profile: Telegram, links
+
+// Whether this person gets alerts in Telegram, and the button that connects or disconnects.
+async function loadMyTelegram(box) {
+  const result = await api('GET', '/api/me/telegram');
+  if (!result.ok) {
+    box.replaceChildren(h('div', { class: 'form-error' }, errorText(result)));
+    return;
+  }
+  const t = result.data;
+  const reload = () => loadMyTelegram(box);
+  if (!t.available) {
+    box.replaceChildren(h('p', { class: 'sub' }, 'Telegram alerts are not set up on this server. An administrator adds the bot token in Settings.'));
+    return;
+  }
+  if (t.linked) {
+    box.replaceChildren(
+      h('p', {}, h('span', { class: 'dot' }), 'Connected. Alerts about the hosts you may see arrive in your Telegram chat.'),
+      button('Disconnect', 'btn danger-text', async () => {
+        const done = await api('DELETE', '/api/me/telegram');
+        if (!done.ok) messageDialog('Could not disconnect Telegram', errorText(done));
+        reload();
+      }));
+    return;
+  }
+  box.replaceChildren(
+    h('p', {}, 'Get a message in Telegram when a host goes offline, fills its disk or loses a tunnel.'),
+    button('Connect Telegram', 'btn btn-primary', () => connectTelegramDialog(reload)));
+}
+
+// The addresses of the person's own infra-node and orchestra-node (D-81). They only become links: nothing
+// is sent to them, and the server keeps only https addresses.
+function profileLinksForm() {
+  const infra = h('input', { class: 'input', name: 'infra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://infra.example.com', value: me.infra_url || '' });
+  const orchestra = h('input', { class: 'input', name: 'orchestra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://orchestra.example.com', value: me.orchestra_url || '' });
+  const message = formMessage();
+  const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
+  const form = h('form', { class: 'profile-form' },
+    field('Infra-node address (https:// only, empty to hide)', infra),
+    field('Orchestra-node address (https:// only, empty to hide)', orchestra),
+    message, save);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    const result = await api('PUT', '/api/me/links', { infra_url: infra.value.trim(), orchestra_url: orchestra.value.trim() });
+    save.disabled = false;
+    if (!result.ok) {
+      message.show(errorText(result), true);
+      return;
+    }
+    me.infra_url = result.data.infra_url;
+    me.orchestra_url = result.data.orchestra_url;
+    infra.value = me.infra_url;
+    orchestra.value = me.orchestra_url;
+    renderNav(); // the sidebar changes at once
+    message.show('Saved.', false);
+  });
+  return form;
 }
 
 // ------------------------------------------------------------ Groups pages
@@ -4657,6 +5170,16 @@ const AUDIT_LABELS = {
   tunnel_stop_host: 'Tunnels stopped at the host',
   tunnel_disable: 'Tunnel disabled',
   tunnel_down: 'Tunnel went down',
+  alert_ack: 'Alert acknowledged',
+  host_mute: 'Host muted',
+  host_unmute: 'Host unmuted',
+  alert_settings: 'Alert thresholds changed',
+  telegram_link: 'Telegram connected',
+  telegram_unlink: 'Telegram disconnected',
+  telegram_token_set: 'Telegram bot token set',
+  telegram_token_clear: 'Telegram bot token removed',
+  telegram_url_set: 'Telegram public address changed',
+  profile_links: 'Other dashboards changed',
 };
 
 // What a session is called in the log. The server writes the same two actions
@@ -5183,19 +5706,30 @@ function renderNav() {
   const link = (href, label, iconPath) =>
     h('a', { href, class: href === active ? 'active' : null }, icon(iconPath), label);
 
+  // Overview is the first page (M15, D-81); the Hosts list is the second.
   // Tunnels is for everyone: a person without a shell anywhere simply sees an empty list.
-  const items = [link('#/', 'Hosts', ICON_HOSTS), link('#/tunnels', 'Tunnels', ICON_TUNNEL)];
+  const items = [link('#/', 'Overview', ICON_OVERVIEW), link('#/hosts', 'Hosts', ICON_HOSTS), link('#/tunnels', 'Tunnels', ICON_TUNNEL)];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
+  // The other dashboards, as each person set them on their Profile (D-81): other apps, so a new tab.
+  const others = [['Infra-node', me && me.infra_url], ['Orchestra-node', me && me.orchestra_url]]
+    .filter(([, url]) => safeDashboardURL(url));
+  if (others.length > 0) {
+    items.push(
+      h('div', { class: 'nav-label' }, 'Other dashboards'),
+      others.map(([label, url]) =>
+        h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, icon(ICON_EXTERNAL), label + ' ↗')));
+  }
   if (isAdmin()) {
     items.push(
       h('div', { class: 'nav-label' }, 'Admin'),
       link('#/users', 'Users', ICON_USERS),
       link('#/groups', 'Groups', ICON_GROUPS),
       link('#/uploads', 'Uploads', ICON_UPLOADS),
-      link('#/audit', 'Audit log', ICON_AUDIT));
+      link('#/audit', 'Audit log', ICON_AUDIT),
+      link('#/settings', 'Settings', ICON_SETTINGS));
   }
-  document.getElementById('nav').replaceChildren(...items);
+  document.getElementById('nav').replaceChildren(...items.flat());
 }
 
 function renderUserBox() {
@@ -5288,19 +5822,25 @@ let lastKey = null;  // what is on screen now, so an unchanged reply does not re
 // title is the browser tab title. The detail pages replace it with the name of
 // the host or group once they have it.
 const routes = [
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)$/, url: (m) => '/api/hosts/' + m[1], render: renderHost, nav: '#/', title: 'Host' },
+  // The Overview is the page after login (M15, D-81) and what an unknown address shows. static: it asks for its
+  // own data every 5 seconds (see mountOverview), so a dialog or a button is not redrawn under the hand.
+  { pattern: /^#\/overview$/, url: () => '/api/alerts', render: renderOverview, nav: '#/', title: 'Overview', static: true },
+  { pattern: /^#\/hosts$/, url: () => '/api/hosts', render: renderHosts, nav: '#/hosts', title: 'Hosts' },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)$/, url: (m) => '/api/hosts/' + m[1], render: renderHost, nav: '#/hosts', title: 'Host' },
   // static: drawn once per visit, never by the 2-second poll (see refresh).
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/terminal$/, url: (m) => '/api/hosts/' + m[1], render: renderTerminalPage, nav: '#/', title: 'Terminal', static: true },
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/files$/, url: (m) => '/api/hosts/' + m[1], render: renderFilesPage, nav: '#/', title: 'Files', static: true },
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/screen$/, url: (m) => '/api/hosts/' + m[1], render: renderScreenPage, nav: '#/', title: 'Screen', static: true },
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/', title: 'Docker', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/terminal$/, url: (m) => '/api/hosts/' + m[1], render: renderTerminalPage, nav: '#/hosts', title: 'Terminal', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/files$/, url: (m) => '/api/hosts/' + m[1], render: renderFilesPage, nav: '#/hosts', title: 'Files', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/screen$/, url: (m) => '/api/hosts/' + m[1], render: renderScreenPage, nav: '#/hosts', title: 'Screen', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/hosts', title: 'Docker', static: true },
   // static: they poll for themselves (every 5 s), so a dialog or a button is not redrawn under the hand.
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/', title: 'Network', static: true },
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/', title: 'Tunnels', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/hosts', title: 'Network', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/hosts', title: 'Tunnels', static: true },
   { pattern: /^#\/tunnels$/, url: () => '/api/tunnels', render: renderTunnelsPage, nav: '#/tunnels', title: 'Tunnels', static: true },
   { pattern: /^#\/users$/, url: () => '/api/users', render: renderUsers, nav: '#/users', title: 'Users' },
   // static: it holds forms, which the 2-second poll must not redraw while someone types.
   { pattern: /^#\/profile$/, url: () => '/api/me', render: renderProfile, nav: '', title: 'Profile', static: true },
+  // static: forms again. The route asks for the alert thresholds; the Telegram part asks for itself.
+  { pattern: /^#\/settings$/, url: () => '/api/settings/alerts', render: renderSettings, nav: '#/settings', title: 'Settings', static: true },
   { pattern: /^#\/groups\/(\d+)$/, url: (m) => '/api/groups/' + m[1], render: renderGroup, nav: '#/groups', title: 'Group' },
   { pattern: /^#\/groups$/, url: () => '/api/groups', render: renderGroups, nav: '#/groups', title: 'Groups' },
   { pattern: /^#\/uploads$/, url: () => '/api/files', render: renderUploads, nav: '#/uploads', title: 'Uploads' },
@@ -5314,7 +5854,7 @@ function currentRoute() {
     const match = location.hash.match(route.pattern);
     if (match) return { url: route.url(match), render: route.render, nav: route.nav, title: route.title, static: route.static };
   }
-  return { url: '/api/hosts', render: renderHosts, nav: '#/', title: 'Hosts' };
+  return { url: '/api/alerts', render: renderOverview, nav: '#/', title: 'Overview', static: true };
 }
 
 function messagePage(backHref, backLabel, text) {
@@ -5351,10 +5891,10 @@ async function refresh() {
 
       if (resp.status === 403) {
         key = 'forbidden';
-        build = () => messagePage('#/', '← Hosts', 'You do not have access to this page.');
+        build = () => messagePage('#/hosts', '← Hosts', 'You do not have access to this page.');
       } else if (resp.status === 404) {
         key = 'not-found';
-        build = () => messagePage('#/', '← Hosts', 'Not found.');
+        build = () => messagePage('#/hosts', '← Hosts', 'Not found.');
       } else if (!resp.ok) {
         throw new Error('HTTP ' + resp.status);
       } else {

@@ -32,6 +32,8 @@ type Server struct {
 	sessions    *sessionTable  // shells waiting for their two sides, or running
 	transfers   *transferTable // file sends in progress or recently finished (D-03)
 	tunnels     *tunnelManager // keeps the stored tunnels between hosts up (M14, D-77)
+	alerts      *alertManager  // opens and resolves alerts from what the hosts report (M15, D-80)
+	telegram    *telegram      // the bot the alerts are sent with (M15, D-88)
 	loginLimit  *loginLimiter  // slows down password guessing
 	enrollLimit *loginLimiter  // slows down enroll-token guessing without sharing loginLimit's table
 	// passwordChecks has room for as many logins as may run bcrypt at once (D-61).
@@ -63,6 +65,8 @@ func New(db *sql.DB) *Server {
 		now:            time.Now,
 	}
 	s.tunnels = newTunnelManager(s)
+	s.alerts = newAlertManager(s)
+	s.telegram = newTelegram(s)
 	return s
 }
 
@@ -92,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	// The Profile page (M11, D-69): every user, for their own account only. None takes a
 	// user id: they all act on currentUser, so one user cannot reach another's.
 	api.HandleFunc("PATCH /api/me", s.handlePatchMe)
+	api.HandleFunc("PUT /api/me/links", s.handlePutMyLinks)
 	api.HandleFunc("POST /api/me/password", s.handleChangePassword)
 	api.HandleFunc("POST /api/me/totp/reset", s.handleResetMyTOTP)
 	api.HandleFunc("GET /api/me/sessions", s.handleListMySessions)
@@ -140,6 +145,23 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH /api/tunnels/{id}", s.handlePatchTunnel)
 	api.HandleFunc("DELETE /api/tunnels/{id}", s.handleDeleteTunnel)
 	api.HandleFunc("POST /api/tunnels/{id}/enable", s.handleEnableTunnel)
+	// Alerts (M15, D-80). Any user sees and acks the alerts of the hosts they may see; muting a
+	// host needs the role of a shell there; the thresholds are for administrators.
+	api.HandleFunc("GET /api/alerts", s.handleListAlerts)
+	api.HandleFunc("POST /api/alerts/{id}/ack", s.handleAckAlert)
+	api.HandleFunc("PUT /api/hosts/{id}/mute", s.handleMuteHost)
+	api.HandleFunc("DELETE /api/hosts/{id}/mute", s.handleUnmuteHost)
+	api.HandleFunc("GET /api/settings/alerts", s.adminOnly(s.handleGetAlertSettings))
+	api.HandleFunc("PUT /api/settings/alerts", s.adminOnly(s.handlePutAlertSettings))
+	// Telegram (M15, D-88). The bot token and the test are for administrators; linking a chat
+	// is for everyone, for their own account.
+	api.HandleFunc("GET /api/settings/telegram", s.adminOnly(s.handleGetTelegramSettings))
+	api.HandleFunc("PUT /api/settings/telegram", s.adminOnly(s.handlePutTelegramSettings))
+	api.HandleFunc("DELETE /api/settings/telegram", s.adminOnly(s.handleDeleteTelegramToken))
+	api.HandleFunc("POST /api/settings/telegram/test", s.adminOnly(s.handleTelegramTest))
+	api.HandleFunc("GET /api/me/telegram", s.handleGetMyTelegram)
+	api.HandleFunc("POST /api/me/telegram/link", s.handleLinkTelegram)
+	api.HandleFunc("DELETE /api/me/telegram", s.handleUnlinkTelegram)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})

@@ -14,7 +14,7 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 |---|---|---|---|
 | `POST` | `/api/login` | `{username, password, code?, client?}` → mandatory TOTP step 1 (`totp_setup` / `totp_required`) and step 2 (sets `hn_session` cookie or returns CLI token) | M2 |
 | `POST` | `/api/logout` | Ends the login session | M2 |
-| `GET` | `/api/me` | Current user, what they may do, and the server's version and start time | M2 |
+| `GET` | `/api/me` | Current user, what they may do, the server's version and start time, and their `infra_url` and `orchestra_url` (M15) | M2 |
 | `POST` | `/api/me/totp/reset` | `{password, code}` → resets the caller's authenticator, ends all their sessions | D-71 |
 | `GET` | `/api/hosts` | Agents the user may see, with online status | M1 |
 | `GET` | `/api/hosts/{id}` | Details of one agent | M1 |
@@ -33,6 +33,15 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `PATCH`, `DELETE` | `/api/tunnels/{id}` | Change the note / delete | M14 |
 | `POST` | `/api/tunnels/{id}/enable` | Bring back a tunnel that was stopped at its host or disabled | M14 |
 | `DELETE` | `/api/tunnels/forwards?login=&host=&target=` | End the open connections of one group of `hnctl forward` | M14 |
+| `GET` | `/api/alerts[?all=1]` | The open alerts of the hosts the user may see (with `all=1` also those resolved in the last 7 days) | M15 |
+| `POST` | `/api/alerts/{id}/ack` | Say "I know": the alert is not sent again | M15 |
+| `PUT`, `DELETE` | `/api/hosts/{id}/mute` | `{hours: 1 \| 8 \| 24}`: send nothing about this host for a while / end that | M15 |
+| `GET`, `PUT` | `/api/settings/alerts` | The thresholds of the alert rules (admin) | M15 |
+| `GET`, `PUT`, `DELETE` | `/api/settings/telegram` | The bot token (write-only) and the public address for the links in messages (admin) / remove the token | M15 |
+| `POST` | `/api/settings/telegram/test` | Send a test message to the administrator's own linked chat | M15 |
+| `GET`, `DELETE` | `/api/me/telegram` | Is there a bot, is my account linked / unlink it | M15 |
+| `POST` | `/api/me/telegram/link` | A `t.me/<bot>?start=<code>` address that links the chat that opens it to my account | M15 |
+| `PUT` | `/api/me/links` | `{infra_url, orchestra_url}`: the person's own links to the other dashboards (https only, empty hides) | M15 |
 | `GET`, `POST` | `/api/groups` | List / create groups (admin) | M2 |
 | `GET`, `POST` | `/api/users` | List / create users (admin) | M2 |
 | `GET` | `/api/groups/{id}` | One group with its members (admin) | M2 |
@@ -173,6 +182,52 @@ A tunnel object:
 **`DELETE /api/tunnels/forwards?login=ID&host=ID&target=127.0.0.1:22`** → `{"ended":N}`: ends the open connections of one group of `hnctl forward`. `hnctl` itself keeps listening; what stops it is ending that login on the Profile page. The login's owner and administrators may; for anyone else it is `404`, like an unknown login.
 
 Other audit actions of tunnels, written by the server and not by a person's request: `tunnel_stop_host` (`tunnels=N`: the person at a host closed them, §3 `tunnel_stop`), `tunnel_disable` (`tunnel=3 … reason=…`, expiry included) and `tunnel_down` (a tunnel that was up for a while ended for another reason, with its duration and number of connections, and `reason=` when the agent gave one). The last two have no user: nobody did it. A tunnel that fails the moment it starts (a port in use) shows `error` on the page and writes no line, so a retry every minute does not fill the log. **There is no line per connection** (D-79).
+
+#### Alerts (M15, D-80, D-87)
+The server looks at every host **every 30 seconds** and keeps one row per rule, host and subject for as long as something is wrong; it resolves by itself, nobody closes an alert. The rules are fixed; an administrator changes only their thresholds.
+
+| `rule` | `severity` | Open when | `subject` |
+|---|---|---|---|
+| `host_offline` | `critical` | no control connection for `offline_minutes` (default 5), counted from the later of the last time the host was seen and the server's own start; a host that never connected has none | `""` |
+| `disk_full` | `critical` | the system disk is at least `disk_percent` full (90) | `""` |
+| `memory_full` | `warning` | memory is at least `memory_percent` full (95) for `memory_minutes` (10) | `""` |
+| `tunnel_down` | `warning` | an enabled tunnel (§1, M14) whose two hosts are both online with 0.14.0 or later is not active after `tunnel_minutes` (5); `detail` has its ends and what it says (`error: bind: address already in use`). One that waits for an offline host is that host's alert, not this one. The alert belongs to the **source** host | the tunnel's id |
+| `agent_outdated` | `info` | the host's agent is older than the newest one in the server's agents folder; shown, **never sent** | `""` |
+
+With no heartbeat (the host is offline, or has just connected) `disk_full` and `memory_full` have no answer, so an open one stays open and no new one is opened.
+
+**`GET /api/alerts[?all=1]`** → an array, open alerts first and then the newest: `{id, rule, severity, host, host_name, subject, detail, opened_at, resolved_at, acked_by, acked_at, muted_until}`. `resolved_at`, `acked_at` and `muted_until` are `null` when they do not apply; `acked_by` is a username or `""`. A user gets only the alerts of hosts they may see (`can(…, view)`, so a viewer too); an administrator gets all. Resolved alerts are kept for 7 days.
+
+**`POST /api/alerts/{id}/ack`** → the alert. Anyone who may see the host; `404` for an alert that is not there or whose host the user may not see (the same answer), `409` for one that is resolved already. The first person to ack stays on record; acking again is not an error and writes no second line. The alert stays open until it resolves, and is shown muted. Audit `alert_ack`.
+
+**`PUT /api/hosts/{id}/mute`** `{"hours": 1}` (1, 8 or 24; `400` otherwise) → `{"muted_until": "…"}`. The role of a shell on the host: an operator of its group or an administrator (`403` for a viewer, `404` for a host the user may not see). Nothing about the host is sent until then; alerts are **still recorded**. It asks for a length and not an end time, so the server's clock decides. **`DELETE /api/hosts/{id}/mute`** → `204`, also when it was not muted. Audit `host_mute` (`for=8h`) and `host_unmute` (only when there was a mute).
+
+**`GET /api/settings/alerts`**, **`PUT /api/settings/alerts`** (administrators): `{offline_minutes, disk_percent, memory_percent, memory_minutes, tunnel_minutes}`. Every field is required (a missing one is `400`, not a quiet 0); minutes are 1 to 1440 and percentages 1 to 100. Audit `alert_settings` with the five numbers.
+
+An alert is **sent** (to Telegram, below) when it is open, was not sent yet, is not acked, is not `info`, and its host is not muted. So an ack stops it for good, and a mute that ends lets through what is still wrong. A resolved alert is sent only if its "opened" message was, and not for an acked one or a muted host.
+
+#### Telegram (M15, D-80, D-88)
+The server talks to Telegram's Bot API (`https://api.telegram.org`) and nothing talks to the server: it **reads with long polling** (`getUpdates`, 30 seconds) and **sends with `sendMessage`**. No webhook, no new public route. It reads one thing, a private message `/start <code>` (also `/start@<bot> <code>`); every other update is ignored without an answer.
+
+- **The bot token is write-only.** `PUT /api/settings/telegram` `{"token": "123456:ABC…"}` checks the shape and then asks Telegram (`getMe`) before keeping it; `400` says Telegram's own words when it refuses. It is kept in `<data folder>/telegram-token` (mode `0600`, written to a temporary file and renamed) and in no other place: not in the database, not in any answer, log line or audit line. `GET` says only `{"configured": true, "bot": "name", "public_url": "…"}`. `DELETE` removes it (`204`); the people who linked stay linked.
+- **`public_url`** (the same `PUT`, alone or with the token): the address people open the dashboard at, `http://` or `https://`, a host, nothing after it (no user, query or fragment; at most 2048 bytes; a trailing `/` is dropped). Empty removes it. It is used for the link in a message, `<public_url>/#/hosts/<id>`; with none, a message has no link. Audit `telegram_url_set`.
+- **`POST /api/settings/telegram/test`** (administrators) sends one message to the administrator's own chat. `409` says what is missing (no token, or the administrator has not linked their own chat), `502` that Telegram refused.
+- **`GET /api/me/telegram`** → `{"available", "linked", "bot"}`; `available` is false while there is no token.
+- **`POST /api/me/telegram/link`** → `{"url": "https://t.me/<bot>?start=<code>", "expires_at"}`. The code is 16 random bytes, kept only as a SHA-256 hash, **valid 10 minutes and once**; there is one per user, so asking again replaces it. `409` while there is no token. The person opens the address and presses Start; the server sees `/start <code>`, links that chat to the account and answers in the chat. A chat belongs to one account and an account to one chat: the newest link wins. A disabled user cannot link. Audit `telegram_link`.
+- **`DELETE /api/me/telegram`** → `204`, also when nothing was linked. Audit `telegram_unlink` when it was.
+
+**What is sent.** For an alert that is to be sent (see above), one plain-text message (no formatting, so nothing in a host name can break it) to every user who is linked, not disabled, and **may see the host at the moment of sending**:
+
+```
+[CRITICAL] Disk full: web-01
+the system disk is 93% full
+https://headnode.example.com/#/hosts/<id>
+```
+
+A resolved alert is `[RESOLVED] …`. Messages wait in a queue (256) and go one by one. A message that Telegram refuses is logged and **not** tried again; the polling (not the sending) backs off after an error, 5 seconds doubled up to 60. When there is no token, or the queue is full, the alert is not marked as sent and is offered again at the next look. Audit actions of this part: `telegram_link`, `telegram_unlink`, `telegram_token_set` (the detail is `bot=<name>`), `telegram_token_clear`, `telegram_url_set`.
+
+#### Links to the other dashboards (M15, D-81, D-89)
+**`PUT /api/me/links`** `{"infra_url": "https://…", "orchestra_url": ""}` → both as saved. Every user, for their own account only. Both fields are required (`400` when one is missing, so a form that sends one cannot erase the other); an empty text hides that link. An address must be `https://`, with a host, no user, query or fragment, no spaces, at most 2048 bytes (`400` otherwise); a closing `/` is dropped. They are two columns of `users` and are returned by `GET /api/me` as `infra_url` and `orchestra_url` (`""` = none). The server only stores them: it never calls them. The page checks them again before it puts one in an `href`. Audit `profile_links`, with both addresses.
 
 **`POST /api/hosts/{id}/pull`**: `{"path":"/etc/app/app.conf"}`. Copies a file **or a folder** from a host to the server and stores it as an upload (a folder arrives as a zip archive named `<folder>.zip`, built as it is sent, exactly as for a folder download; the reply then has `"archive": true`, and it is sent on with `extract`) (the same as `POST /api/files`, so it is listed, can be sent with `POST /api/transfers`, and an admin can delete it). It is what "Send to hosts…" in the file manager uses. The bytes come over a `download` session and are streamed to disk while they are hashed. The user needs `files_read` on the host **and** the right to upload (`403` otherwise); `404` for a host they cannot see. The reply is the same as an upload's, plus `archive`: `201 {"id","name","size","sha256","archive":false}`. The audit log has `file_upload` with `from=<path>` (and ` (a folder, zipped)` for a folder), on that host.
 

@@ -4,7 +4,7 @@ Each milestone is a **vertical slice**: it ends with a demo that runs end to end
 
 Feature codes (`A1`, `B2`, …) refer to the MeshCentral feature list chosen at the start of the project.
 
-**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). No milestone is active now. **M14 (tunnels between hosts, D-77 to D-79), M15 (alerts, Telegram and the Overview, D-80 and D-81) and M16 (systemd services, D-82) are planned** (2026-12-03): their design is fixed below, in that order, and each becomes the active milestone when the owner starts it. What may come next is in "After the MVP" at the end.
+**Milestones M0 to M10 are done: version 1. M11 (accounts) and M12 (Docker) are built and wait for their tests below.** M12 was started before M11's done criteria were checked, because the owner decided so (2026-11-22): the two touch different files, but check both. **M13 (Run as, D-73 to D-76) is done**: it was started on the owner's decision (2026-12-02) while M11 and M12 still wait for their tests, and the owner tested it on a Linux host and closed it on 2026-12-03 (the agent is 0.13.4). **M14 (tunnels between hosts, D-77 to D-79) is done**: the owner ran its tests and closed it on 2026-12-03 (the agent is 0.14.0). **M15 (alerts, Telegram and the Overview, D-80, D-81, D-87 to D-89) is built and waits for its tests** (every item below is checked, the "Done when" line is not yet): it changes the server and the web page only, no agent. **M16 (systemd services, D-82) is planned**: its design is fixed below and it becomes the active milestone when the owner starts it. What may come next is in "After the MVP" at the end.
 
 ---
 
@@ -213,7 +213,7 @@ The idea: apps are deployed under their own accounts (`app1`, `app2`), and the a
 
 Not in M13: Windows, `doas`, run-as for tunnels or VNC, letting group operators use it, per-account permissions, choosing accounts from the dashboard (the list belongs to root on the host).
 
-## M14 — Tunnels between hosts, managed from the dashboard (D-77, D-78, D-79) · planned
+## M14 — Tunnels between hosts, managed from the dashboard (D-77, D-78, D-79)
 The idea: today a tunnel needs `hnctl forward` running on a laptop, and the dashboard cannot see it. In M14 a tunnel can also go **from one host to another** (`web-01:8080 → db-01:5432`): the source host listens on its own loopback, the destination host dials its own loopback, and the server joins each connection with the relay that exists. Such a tunnel is **created with a button**, **stored** in the database, comes back by itself when both hosts are online, and is listed, stopped and deleted on a **Tunnels** page. A PC that should be a tunnel end is enrolled as a host (the Windows one has its tray); `hnctl` stays as it is, for computers that are not hosts. The person at a host can always stop the tunnels on it: the tray's **Close all tunnels** on Windows, `sudo headnode tunnels stop` on Linux.
 
 **Part 1: agent and protocol**
@@ -266,33 +266,33 @@ The idea: today a tunnel needs `hnctl forward` running on a laptop, and the dash
 
 Not in M14: targets other than the host's own loopback (D-35 stays), listening on anything but `127.0.0.1`, UDP, SOCKS (`ssh -D`), `hnctl reverse` and `hnctl` as a device that the dashboard drives, closing one tunnel at a time from the tray, traffic counters, a tunnel with the same host at both ends.
 
-## M15 — Alerts, Telegram, and the Overview page (D-80, D-81) · planned
+## M15 — Alerts, Telegram, and the Overview page (D-80, D-81, D-87 to D-89)
 The idea: the dashboard only helps when it is open. In M15 the server watches what the agents already send (D-02's heartbeat, the tunnels of M14), opens an **alert** when something is wrong, closes it when it is right again, and tells the people who may see that host on **Telegram**. The first page after login becomes an **Overview** whose main content is the open alerts. No agent change: everything is decided on the server.
 
 **Alerts (server)**
-- [ ] Rules, fixed in code with thresholds an admin can change in **Settings**: *host offline* (no control connection for 5 minutes), *disk full* (system disk ≥ 90%), *memory full* (≥ 95% for 10 minutes), *tunnel down* (an enabled tunnel of M14 not active for 5 minutes, with its reason), *agent outdated* (info only: shown, never sent)
-- [ ] An alert is one row per rule, host and subject while it is open (no duplicates): `alerts` table with `rule`, `agent_id`, `subject`, `severity` (`critical` / `warning` / `info`), `opened_at`, `resolved_at`, `acked_by`, `acked_at`; it **resolves by itself** when the condition is gone
-- [ ] Rules are checked on every heartbeat and every 30 seconds (an offline host sends nothing)
-- [ ] **Ack** (anyone who may see the host): the alert stays open until it resolves, but is not sent again and is shown muted
-- [ ] **Mute host** for 1 h, 8 h, 24 h (operators of the host, admins): nothing about that host is sent while muted, for maintenance; alerts are still recorded
-- [ ] `GET /api/alerts` (open ones, and the last 7 days with `?all=1`), `POST /api/alerts/{id}/ack`, `PUT /api/hosts/{id}/mute` `{until}` / `DELETE`; a user sees alerts only for hosts they may see
-- [ ] Audit: `alert_ack`, `host_mute`, `host_unmute`, `alert_settings`
+- [x] Rules, fixed in code with thresholds an admin can change in **Settings**: *host offline* (no control connection for 5 minutes), *disk full* (system disk ≥ 90%), *memory full* (≥ 95% for 10 minutes), *tunnel down* (an enabled tunnel of M14 not active for 5 minutes, with its reason), *agent outdated* (info only: shown, never sent). As built (D-87, D-89): the thresholds are saved by `PUT /api/settings/alerts` and edited on the **Settings** page
+- [x] An alert is one row per rule, host and subject while it is open (no duplicates): `alerts` table with `rule`, `agent_id`, `subject`, `severity` (`critical` / `warning` / `info`), `opened_at`, `resolved_at`, `acked_by`, `acked_at`; it **resolves by itself** when the condition is gone. As built: also `detail` (the value, in words) and `notified` (the "opened" message went out); a partial unique index makes "no duplicates" true in the database
+- [x] Rules are checked every 30 seconds (an offline host sends nothing). As built (D-87): **not** on every heartbeat: the heartbeat comes every 20 seconds, no rule needs an answer faster than the next look, and one place that decides is simpler than two
+- [x] **Ack** (anyone who may see the host): the alert stays open until it resolves, but is not sent again and is shown muted
+- [x] **Mute host** for 1 h, 8 h, 24 h (operators of the host, admins): nothing about that host is sent while muted, for maintenance; alerts are still recorded. As built: the body is `{"hours": 1 | 8 | 24}`, not an end time
+- [x] `GET /api/alerts` (open ones, and the last 7 days with `?all=1`), `POST /api/alerts/{id}/ack`, `PUT /api/hosts/{id}/mute` `{hours}` / `DELETE`; a user sees alerts only for hosts they may see
+- [x] Audit: `alert_ack`, `host_mute`, `host_unmute`, `alert_settings`
 
 **Telegram**
-- [ ] **Settings → Telegram** (admin): the bot token, write-only (stored in the data folder as a `0600` file, never in an API answer, a log or the audit), **Test**
-- [ ] **Profile → Telegram** (every user): **Connect Telegram** shows `t.me/<bot>?start=<code>` (a random one-time code, valid 10 minutes); the user presses Start in Telegram, the server sees `/start <code>` and links that chat to the user; **Disconnect**
-- [ ] The server reads Telegram with **long polling** (`getUpdates`), outbound only: no webhook, no new public endpoint; it reads only `/start <code>` and ignores every other message
-- [ ] A message when an alert opens and when it resolves, to every linked user who may see the host and is not disabled, unless acked or the host is muted; plain text with a link to the host's page
-- [ ] Audit: `telegram_link`, `telegram_unlink`, `telegram_token_set`
+- [x] **Settings → Telegram** (D-88, D-89) (admin): the bot token, write-only (stored in the data folder as a `0600` file, never in an API answer, a log or the audit), **Test**
+- [x] **Profile → Telegram** (D-88, D-89) (every user): **Connect Telegram** shows `t.me/<bot>?start=<code>` (a random one-time code, valid 10 minutes); the user presses Start in Telegram, the server sees `/start <code>` and links that chat to the user; **Disconnect**
+- [x] The server reads Telegram with **long polling** (`getUpdates`), outbound only: no webhook, no new public endpoint; it reads only `/start <code>` and ignores every other message
+- [x] A message when an alert opens and when it resolves, to every linked user who may see the host and is not disabled, unless acked or the host is muted; plain text with a link to the host's page
+- [x] Audit: `telegram_link`, `telegram_unlink`, `telegram_token_set` (and `telegram_token_clear`, `telegram_url_set`)
 
 **Overview page**
-- [ ] The page after login (the Hosts page stays in the sidebar): counts (hosts online, open alerts, agents outdated, tunnels active), **Active alerts** with Ack and Mute, a compact **Hosts** grid (status, CPU, RAM, disk, the value that triggered an alert in its colour), **Recent activity** for admins (the last audit lines), and the **Telegram** card (connected or **Connect Telegram**)
-- [ ] It asks every 5 seconds while it is open
+- [x] The page after login (the Hosts page stays in the sidebar): counts (hosts online, open alerts, agents outdated, tunnels active), **Active alerts** with Ack and Mute, a compact **Hosts** grid (status, CPU, RAM, disk, the value that triggered an alert in its colour), **Recent activity** for admins (the last audit lines), and the **Telegram** card (connected or **Connect Telegram**). As built (D-89): the page is `#/` and the Hosts list moved to `#/hosts`; *Open alerts* counts critical and warning, the list shows the info ones last; it is made from the routes the other pages use, there is no `/api/overview`
+- [x] It asks every 5 seconds while it is open
 
 **Links to the other dashboards (D-81, OD-23)**
-- [ ] **Profile → Other dashboards** (every user): **Infra-node URL** and **Orchestra-node URL**, each `https://` only, at most 2048 bytes, empty to hide
-- [ ] When set: **Infra-node ↗** and **Orchestra-node ↗** in the sidebar (new tab, `noopener`), **Open in infra-node** on a host's page, and **Add to infra-node** on a tunnel whose source is the server's own host
-- [ ] Audit: `profile_links`
+- [x] **Profile → Other dashboards** (every user): **Infra-node URL** and **Orchestra-node URL**, each `https://` only, at most 2048 bytes, empty to hide
+- [x] When set: **Infra-node ↗** and **Orchestra-node ↗** in the sidebar (new tab, `noopener`), **Open in infra-node** on a host's page, and **Add to infra-node** on a tunnel whose source is the server's own host. As built (D-89): the server cannot tell which host is its own, so **Add to infra-node** is on every tunnel the person may change when the Infra-node address is set (the form is only filled in, nothing is sent); the Profile addresses are two columns of `users`, saved by `PUT /api/me/links`, and ride along in `GET /api/me`
+- [x] Audit: `profile_links`
 
 **Done when:** stopping an agent opens *host offline* after 5 minutes, a Telegram message reaches the linked users who may see that host and nobody else, and starting it again resolves the alert with a second message; filling a disk past 90% opens *disk full*; an acked alert is not sent again; a muted host sends nothing while muted; a viewer of another group sees neither the alert nor the message; the bot token never appears in an API answer or the audit log; the Overview is the first page after login and shows the alert; with an Infra-node URL in the Profile, the sidebar link and **Open in infra-node** open it in a new tab, and a URL that is not `https://` is refused.
 

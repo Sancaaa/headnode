@@ -578,10 +578,19 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// The server's version and start time ride along because the page already
 	// asks for this on every login. It sends the start time, not the uptime, so
 	// the browser can keep counting without asking again.
+	// The two links of the Profile (D-81) ride along for the same reason: the sidebar shows
+	// them on every page.
+	infra, orchestra, err := s.ownLinks(u.ID)
+	if err != nil {
+		internalError(w, "read the links", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		user
 		CanUpload       bool      `json:"can_upload"`
 		ServerVersion   string    `json:"server_version"`
 		ServerStartedAt time.Time `json:"server_started_at"`
-	}{u, canUpload, Version, s.started.UTC()})
+		InfraURL        string    `json:"infra_url"`
+		OrchestraURL    string    `json:"orchestra_url"`
+	}{u, canUpload, Version, s.started.UTC(), infra, orchestra})
 }

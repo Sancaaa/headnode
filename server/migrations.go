@@ -70,6 +70,53 @@ var migrations = []string{
 		expires_at   INTEGER,
 		created_at   INTEGER NOT NULL
 	)`,
+
+	// M15: alerts, mutes and settings (D-80). No foreign keys, like audit_log: an alert is a
+	// record, and the person or host it names may be gone. The partial index is what makes
+	// "one open alert per rule, host and subject" true even if two looks run at once; a
+	// resolved alert is not in it, so the same condition can open a new one later.
+	// `notified` says that the "opened" message was sent, so a "resolved" one is never sent
+	// for an alert nobody was told about.
+	`CREATE TABLE alerts (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		rule        TEXT NOT NULL,
+		agent_id    TEXT NOT NULL,
+		subject     TEXT NOT NULL DEFAULT '',
+		severity    TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'info')),
+		detail      TEXT NOT NULL DEFAULT '',
+		opened_at   INTEGER NOT NULL,
+		resolved_at INTEGER,
+		acked_by    INTEGER,
+		acked_at    INTEGER,
+		notified    INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE UNIQUE INDEX idx_alerts_open ON alerts(rule, agent_id, subject) WHERE resolved_at IS NULL;
+	CREATE TABLE host_mutes (
+		agent_id TEXT PRIMARY KEY,
+		until    INTEGER NOT NULL,
+		muted_by INTEGER NOT NULL
+	);
+	CREATE TABLE settings (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
+
+	// M15 Part 2: Telegram (D-80, D-88). A user has at most one linked chat and a chat belongs
+	// to at most one user. A link code is stored only as a hash, like every other secret, and
+	// a user has at most one at a time: asking for a new one replaces the old.
+	`CREATE TABLE telegram_links (
+		user_id   INTEGER PRIMARY KEY,
+		chat_id   INTEGER NOT NULL UNIQUE,
+		linked_at INTEGER NOT NULL
+	);
+	CREATE TABLE telegram_codes (
+		code_hash  TEXT PRIMARY KEY,
+		user_id    INTEGER NOT NULL UNIQUE,
+		expires_at INTEGER NOT NULL
+	);`,
+	// M15 Part 3 (D-81, D-89): each person's links to the other dashboards. Empty = none.
+	`ALTER TABLE users ADD COLUMN infra_url TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN orchestra_url TEXT NOT NULL DEFAULT '';`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a

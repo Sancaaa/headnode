@@ -84,7 +84,7 @@ The design is in [roadmap.md](roadmap.md) (M14) and D-77 to D-79. What it means 
 - **The list on a Linux host needs the new unit.** `headnode update` swaps the program and does not rewrite the systemd unit, so a host installed before M14 has no `/run/headnode-agent` folder (the unit's `RuntimeDirectory`) and `headnode tunnels` says that no list is available. `sudo headnode tunnels stop` works all the same. To get the list, run the install command from the dashboard again (it rewrites the unit and keeps the accounts added with `headnode add`).
 - **A stop that could not be told is lost by a restart.** If the person closes the tunnels while the host cannot reach the server, the agent keeps the stop and sends it when the connection is back. If the agent is restarted before that, it forgets it, and the server brings the tunnels back.
 
-### With infra-node and orchestra-node (planned, OD-23 and D-81)
+### With infra-node and orchestra-node (the links are built, M15; the other two apps are separate, OD-23 and D-81)
 
 headnode and `infra-node` (Ansible and Terraform) stay two apps on the same VPS, behind the same Caddy (one block per name). They share nothing but conventions:
 
@@ -95,6 +95,10 @@ headnode and `infra-node` (Ansible and Terraform) stay two apps on the same VPS,
 5. Each user puts the addresses of `infra-node` and `orchestra-node` on their **Profile → Other dashboards** (`https://` only); the sidebar then links to them.
 
 Alerts and Telegram are headnode's only (M15). `infra-node` notifies nothing; its runs are in its History.
+
+### Telegram alerts (M15)
+
+Telegram needs nothing in front of the server: the server only calls out to `https://api.telegram.org` (port 443), so no webhook and no open port. Make a bot with BotFather, then in the dashboard (Settings → Telegram) paste its token. The token is kept in `/var/lib/headnode/telegram-token` (mode `0600`, readable only by the `headnode` user), never in the database; **back it up with the data folder, and rotate it with BotFather if the file ever leaks**. Set the **public address** in the same place (the address you open the dashboard at), so a message links to the host. Then each person links their own Telegram on their Profile.
 
 A third app, `factory-node` (OD-25, planned, not built), would start GitHub Actions workflows across repositories. It would sit behind the same Caddy as well. Its GitHub token, which can start deploys, is kept on its own server and never in headnode (D-83).
 
