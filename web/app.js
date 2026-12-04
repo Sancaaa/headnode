@@ -68,7 +68,6 @@ const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.
 
 const ICON_OVERVIEW = 'M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5h-4.5zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5h-4.5z';
 const ICON_SETTINGS = 'M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M9.5 3v3M5.5 10v3';
-const ICON_EXTERNAL = 'M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3A1 1 0 0 1 11 13.5H3.5a1 1 0 0 1-1-1V5A1 1 0 0 1 3.5 4h3';
 
 // An address typed on the Profile is put in an href, so the page checks it again here, whatever the
 // server said: only https. A `javascript:` address in a link would run in headnode's own page (D-81).
@@ -6209,14 +6208,15 @@ function renderNav() {
   const items = [link('#/', 'Overview', ICON_OVERVIEW), link('#/hosts', 'Hosts', ICON_HOSTS), link('#/tunnels', 'Tunnels', ICON_TUNNEL)];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
-  // The other dashboards, as each person set them on their Profile (D-81): other apps, so a new tab.
-  const others = [['Infra-node', me && me.infra_url], ['Orchestra-node', me && me.orchestra_url]]
+  // The other dashboards, as an admin set them in Settings (D-90): other apps, so a new tab.
+  // The badge is each dashboard's own Special Node (otherDashboard OD-35, D-94), not a generic icon.
+  const others = [['Infra-node', me && me.infra_url, '/infra-node-sole.svg'], ['Orchestra-node', me && me.orchestra_url, '/orchestra-node-sole.svg']]
     .filter(([, url]) => safeDashboardURL(url));
   if (others.length > 0) {
     items.push(
       h('div', { class: 'nav-label' }, 'Other dashboards'),
-      others.map(([label, url]) =>
-        h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, icon(ICON_EXTERNAL), label + ' ↗')));
+      others.map(([label, url, logo]) =>
+        h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, h('img', { class: 'nav-logo', src: logo, alt: '' }), label + ' ↗')));
   }
   if (isAdmin()) {
     items.push(

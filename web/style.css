@@ -96,6 +96,8 @@ svg {
 .nav a:hover { background: var(--bg-active); text-decoration: none; }
 .nav a.active { background: var(--bg-active); font-weight: 500; }
 .nav svg { color: var(--text-muted); }
+/* The dashboard's own badge (D-94): the same box as an icon, so the labels line up. */
+.nav-logo { width: 16px; height: 16px; flex: none; }
 
 .main { flex: 1; min-width: 0; padding: 32px 40px 96px; }
 .content { max-width: 1280px; margin: 0 auto; }
