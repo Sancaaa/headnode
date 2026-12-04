@@ -39,31 +39,40 @@ func TestDashboardLinks(t *testing.T) {
 	var me struct {
 		InfraURL     string `json:"infra_url"`
 		OrchestraURL string `json:"orchestra_url"`
+		FactoryURL   string `json:"factory_url"`
 	}
-	if code := getJSON(t, alice, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" || me.OrchestraURL != "" {
+	if code := getJSON(t, alice, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" || me.OrchestraURL != "" || me.FactoryURL != "" {
 		t.Fatalf("a new database: status %d, %+v, want no links", code, me)
 	}
 
 	// Only an administrator changes them.
-	body := map[string]any{"infra_url": "https://infra.example.com", "orchestra_url": ""}
+	body := map[string]any{"infra_url": "https://infra.example.com", "orchestra_url": "", "factory_url": ""}
 	if code := sendJSON(t, alice, w.srv, "PUT", "/api/settings/links", body, nil); code != http.StatusForbidden {
 		t.Errorf("alice saving: status = %d, want 403", code)
 	}
 
-	// Both fields are needed, so a form that sends one cannot erase the other.
+	// All three fields are needed, so a form that sends fewer cannot erase the others.
 	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", map[string]any{"infra_url": "https://infra.example.com"}, nil); code != http.StatusBadRequest {
 		t.Errorf("one field only: status = %d, want 400", code)
 	}
-	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", map[string]any{"infra_url": "javascript:alert(1)", "orchestra_url": ""}, nil); code != http.StatusBadRequest {
+	// A body from before factory_url existed is refused too, and erases nothing.
+	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", map[string]any{"infra_url": "https://infra.example.com", "orchestra_url": "https://orchestra.example.com"}, nil); code != http.StatusBadRequest {
+		t.Errorf("no factory_url: status = %d, want 400", code)
+	}
+	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", map[string]any{"infra_url": "javascript:alert(1)", "orchestra_url": "", "factory_url": ""}, nil); code != http.StatusBadRequest {
 		t.Errorf("javascript: address: status = %d, want 400", code)
 	}
+	// factory_url follows the same rule: plain http is refused.
+	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", map[string]any{"infra_url": "", "orchestra_url": "", "factory_url": "http://factory.example.com"}, nil); code != http.StatusBadRequest {
+		t.Errorf("http factory_url: status = %d, want 400", code)
+	}
 	// A refused request changes nothing.
-	if code := getJSON(t, alice, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" {
+	if code := getJSON(t, alice, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" || me.OrchestraURL != "" || me.FactoryURL != "" {
 		t.Errorf("after refused requests: status %d, %+v, want no links", code, me)
 	}
 
-	body = map[string]any{"infra_url": "https://infra.example.com/", "orchestra_url": "https://orchestra.example.com"}
-	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", body, &me); code != http.StatusOK || me.InfraURL != "https://infra.example.com" {
+	body = map[string]any{"infra_url": "https://infra.example.com/", "orchestra_url": "https://orchestra.example.com", "factory_url": "https://factory.example.com/"}
+	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", body, &me); code != http.StatusOK || me.InfraURL != "https://infra.example.com" || me.FactoryURL != "https://factory.example.com" {
 		t.Fatalf("saving: status %d, %+v", code, me)
 	}
 	if !hasAudit(t, w.s, "dashboard_links") {
@@ -72,17 +81,17 @@ func TestDashboardLinks(t *testing.T) {
 
 	// They are the same for everybody: every user's /api/me carries them.
 	for name, c := range map[string]*http.Client{"alice": alice, "bob": bob} {
-		if code := getJSON(t, c, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "https://infra.example.com" || me.OrchestraURL != "https://orchestra.example.com" {
+		if code := getJSON(t, c, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "https://infra.example.com" || me.OrchestraURL != "https://orchestra.example.com" || me.FactoryURL != "https://factory.example.com" {
 			t.Errorf("%s after saving: status %d, %+v", name, code, me)
 		}
 	}
 
 	// An empty text hides one link and keeps the other.
-	body = map[string]any{"infra_url": "", "orchestra_url": "https://orchestra.example.com"}
+	body = map[string]any{"infra_url": "", "orchestra_url": "https://orchestra.example.com", "factory_url": "https://factory.example.com"}
 	if code := sendJSON(t, root, w.srv, "PUT", "/api/settings/links", body, &me); code != http.StatusOK || me.InfraURL != "" {
 		t.Errorf("clearing one: status %d, %+v", code, me)
 	}
-	if code := getJSON(t, bob, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" || me.OrchestraURL != "https://orchestra.example.com" {
+	if code := getJSON(t, bob, w.srv, "/api/me", &me); code != http.StatusOK || me.InfraURL != "" || me.OrchestraURL != "https://orchestra.example.com" || me.FactoryURL != "https://factory.example.com" {
 		t.Errorf("after clearing one: status %d, %+v", code, me)
 	}
 }

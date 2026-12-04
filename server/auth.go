@@ -578,9 +578,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	// The server's version and start time ride along because the page already
 	// asks for this on every login. It sends the start time, not the uptime, so
 	// the browser can keep counting without asking again.
-	// The two links to the other dashboards (D-81, D-90) ride along for the same reason: the
+	// The three links to the other dashboards (D-81, D-90, D-95) ride along for the same reason: the
 	// sidebar shows them on every page, to everybody.
-	infra, orchestra, err := s.dashboardLinks()
+	infra, orchestra, factory, err := s.dashboardLinks()
 	if err != nil {
 		internalError(w, "read the links", err)
 		return
@@ -592,5 +592,6 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		ServerStartedAt time.Time `json:"server_started_at"`
 		InfraURL        string    `json:"infra_url"`
 		OrchestraURL    string    `json:"orchestra_url"`
-	}{u, canUpload, Version, s.started.UTC(), infra, orchestra})
+		FactoryURL      string    `json:"factory_url"`
+	}{u, canUpload, Version, s.started.UTC(), infra, orchestra, factory})
 }
