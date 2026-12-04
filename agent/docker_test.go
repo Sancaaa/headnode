@@ -178,7 +178,12 @@ func engineWith(composeFile, goneFile string) http.HandlerFunc {
 			writeJSON(w, 200, `{"Volumes":[{"Name":"shop_db","Driver":"local","Mountpoint":"/var/lib/docker/volumes/shop_db/_data","Labels":{"com.docker.compose.project":"shop"}},
 			                              {"Name":"`+strings.Repeat("ab", 32)+`","Driver":"local","Mountpoint":"/x"}]}`)
 		case path == "/networks":
-			writeJSON(w, 200, `[{"Id":"n1","Name":"shop_default","Driver":"bridge","Scope":"local"},{"Id":"n2","Name":"bridge","Driver":"bridge","Scope":"local"}]`)
+			// shop_default is an internal Compose network with a subnet; bridge has no
+			// project label and a null IPAM, like host and none do.
+			writeJSON(w, 200, `[{"Id":"n1","Name":"shop_default","Driver":"bridge","Scope":"local","Internal":true,
+			                      "IPAM":{"Driver":"default","Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]},
+			                      "Labels":{"com.docker.compose.project":"shop"}},
+			                     {"Id":"n2","Name":"bridge","Driver":"bridge","Scope":"local","IPAM":null,"Labels":null}]`)
 		case r.Method == http.MethodPost && path == "/containers/prune":
 			writeJSON(w, 200, `{"ContainersDeleted":["5b6c"],"SpaceReclaimed":1048576}`)
 		case r.Method == http.MethodPost && path == "/images/prune":
@@ -380,6 +385,16 @@ func TestListsContainersImagesVolumesAndNetworks(t *testing.T) {
 	shop := resp.Networks[1]
 	if len(shop.Containers) != 2 || shop.Containers[1].Name != "web" || shop.Containers[1].Address != "172.18.0.3" {
 		t.Errorf("shop_default = %+v, want web at 172.18.0.3 and shop-db-1", shop)
+	}
+	// M18: the new fields, and the state of each member taken from the container list.
+	if !shop.Internal || shop.Subnet != "172.18.0.0/16" || shop.Project != "shop" {
+		t.Errorf("shop_default = %+v, want internal, subnet 172.18.0.0/16, project shop", shop)
+	}
+	if shop.Containers[0].State != "exited" || shop.Containers[1].State != "running" {
+		t.Errorf("members = %+v, want shop-db-1 exited and web running", shop.Containers)
+	}
+	if bridge := resp.Networks[0]; bridge.Internal || bridge.Subnet != "" || bridge.Project != "" {
+		t.Errorf("bridge = %+v, want no internal flag, subnet or project", bridge)
 	}
 }
 

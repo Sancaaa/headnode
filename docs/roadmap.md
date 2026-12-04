@@ -346,6 +346,20 @@ Not in M17: `enable` and `disable` at boot, a polkit rule, letting the dashboard
 
 ---
 
+## M18 — Docker Networks, made readable (D-96, step 1, D-97) · built, waits for its tests
+The idea: the Networks tab of the Docker page lists every network with its members as one long line. It should show, at a glance, which project a network belongs to, whether it is internal, which members are stopped, and which containers join two networks. Read-only; nothing new to click except **Show empty**.
+
+- [x] Agent: each network gets `internal`, `subnet` (first IPAM config, empty if none) and `project` (label `com.docker.compose.project`); each member gets `state` (from the container list the agent already reads). Added to `protocol.DockerNetwork` and `DockerNetworkMember`, and to `docs/protocol.md`. Agent 0.16.1
+- [x] Page: networks grouped by Compose project like the Containers tab, the others under "Other"; networks with no members (`bridge`, `host`, `none`, an unused `_default`) hidden behind **Show empty**
+- [x] Page: members as chips (`name · address`), a stopped member dimmed with "stopped", a member on two or more networks marked "joins N networks"; columns Network, Driver, Subnet, Internal, Containers
+- [x] The filter box still matches names, addresses and project
+
+**Done when:** on a host with two Compose projects, the tab groups their networks, hides `bridge`, `host` and `none` until Show empty is ticked, shows a stopped container as stopped, marks a container that is on a project's `default` and `internal` networks, and shows `internal` for a network declared `internal: true`; with an agent older than 0.16.1 the tab still loads, without those fields.
+
+Not in M18: published ports, findings, export, graphs (D-96 steps 2 to 4).
+
+---
+
 ## After the MVP (not scheduled)
 To be chosen later by the project owner: shell and file manager on Windows, RDP in the browser, one-click agent update from the dashboard (A3, see D-66 for what it needs first), profile picture upload (D-69), session recording (C6), HTTP web relay (B7), CCTV (B15). 2FA (C3) is done: mandatory TOTP, D-71. Telegram notifications (D2) became M15. Bulk commands (B8) are left to `infra-node` (OD-23), and Wake-on-LAN was considered and dropped (2026-12-03).
 
@@ -357,3 +371,5 @@ From the CI/CD discussion (D-83, 2026-12-03). CI/CD, releases and code security 
 Self-hosted runners need nothing new: pin `actions.runner.*` as Watched (M16) and M15 alerts on it.
 
 From the backup discussion (OD-27, 2026-12-03). Backups run on each host with a ready-made tool installed by `infra-node`, and headnode watches them: pin the backup service as Watched (M16) and M15 alerts when it fails. headnode may later add a *stale* rule: for a Watched unit started by a timer, the agent reports when it last finished successfully, and the server alerts when that is older than N hours (26 hours for a daily backup). That catches a backup that never runs. Also possible: replace the "stop the service" step of the deploy checklist with `sqlite3 headnode.db ".backup <file>"`.
+
+From the reachability discussion (D-96, 2026-12-04), after M18 and in this order: **Docker exposure** on the Network tab (published ports with reach, fixed-rule findings, export), a **graph of one host** (Table · Graph switch, fixed columns), and a **Map** of all hosts with tunnels as the only lines.

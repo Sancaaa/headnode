@@ -575,6 +575,13 @@ func (c *dockerClient) networks(ctx context.Context) ([]protocol.DockerNetwork, 
 		Name   string
 		Driver string
 		Scope  string
+		// Internal, IPAM and Labels have been in the Engine API for a long time; IPAM
+		// is null for a network without addresses (host, none), which decodes to no config.
+		Internal bool
+		IPAM     struct {
+			Config []struct{ Subnet string }
+		}
+		Labels map[string]string
 	}
 	if err := c.call(ctx, http.MethodGet, c.v("/networks"), nil, &list); err != nil {
 		return nil, err
@@ -584,19 +591,27 @@ func (c *dockerClient) networks(ctx context.Context) ([]protocol.DockerNetwork, 
 		return nil, err
 	}
 	// The network list does not say who is on a network; every container does say
-	// which networks it is on, with its address there.
+	// which networks it is on, with its address there. The same list gives its state, so
+	// the page can tell a stopped member (no address) from a running one without a second call.
 	members := map[string][]protocol.DockerNetworkMember{}
 	for _, rc := range raw {
 		for network, endpoint := range rc.NetworkSettings.Networks {
 			members[network] = append(members[network],
-				protocol.DockerNetworkMember{Name: dockerContainerName(rc), Address: endpoint.IPAddress})
+				protocol.DockerNetworkMember{Name: dockerContainerName(rc), Address: endpoint.IPAddress, State: rc.State})
 		}
 	}
 	out := make([]protocol.DockerNetwork, 0, len(list))
 	for _, n := range list {
 		in := members[n.Name]
 		sort.Slice(in, func(i, j int) bool { return in[i].Name < in[j].Name })
-		out = append(out, protocol.DockerNetwork{ID: n.ID, Name: n.Name, Driver: n.Driver, Scope: n.Scope, Containers: in})
+		subnet := ""
+		if len(n.IPAM.Config) > 0 {
+			subnet = n.IPAM.Config[0].Subnet // a network can have an IPv6 subnet too; the first is the one people mean
+		}
+		out = append(out, protocol.DockerNetwork{
+			ID: n.ID, Name: n.Name, Driver: n.Driver, Scope: n.Scope, Containers: in,
+			Internal: n.Internal, Subnet: subnet, Project: n.Labels[labelComposeProject],
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

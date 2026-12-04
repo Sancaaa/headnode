@@ -534,6 +534,16 @@ select.input { padding-right: 8px; }
 .docker-dot.partial { background: var(--warn-text); }
 .docker-dot.stopped { border: 1.5px solid var(--text-muted); }
 .docker-child-row td:nth-child(2) { padding-left: 24px; }
+/* Networks tab (M18): a project header, and members as chips. A stopped member is dimmed. */
+.net-group td { background: var(--bg-hover); }
+.net-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.net-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 1px 6px; font-size: 13px;
+}
+.net-chip .tag { margin-right: 0; }
+.net-chip-stopped { color: var(--text-muted); opacity: 0.7; }
+.net-chip-note { font-size: 12px; font-style: italic; }
 .docker-id { display: inline-flex; align-items: center; gap: 4px; }
 .docker-copy-mini { width: 22px; height: 22px; }
 .docker-copy-mini svg { width: 13px; height: 13px; }

@@ -53,7 +53,9 @@ import (
 // them with this version or later. 0.16.0 lets a non-root agent start, stop and restart the
 // services root named with `sudo headnode allow-service` (`-service-control`, `service_control`
 // in hello, D-93): an older agent refuses every change when it is not root, and sends no list.
-const Version = "0.16.0"
+// 0.16.1 adds `internal`, `subnet` and `project` to each Docker network and `state` to each
+// member (D-96): an older agent leaves them out and the page shows the network without them.
+const Version = "0.16.1"
 
 const (
 	heartbeatInterval = 20 * time.Second

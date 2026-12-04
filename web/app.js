@@ -2947,6 +2947,7 @@ function mountDocker(host, box) {
   let imagesUnused = false;
   let volumeType = 'all';      // all | named | anonymous
   let volumesUnused = false;
+  let networksEmpty = false;   // show networks with no members (bridge, host, none, an unused _default)
   const sorts = {
     containers: { key: null, asc: true },
     images: { key: 'size', asc: false },
@@ -3302,6 +3303,11 @@ function mountDocker(host, box) {
       const unusedBox = h('input', { type: 'checkbox', checked: volumesUnused ? '' : null });
       unusedBox.addEventListener('change', () => { volumesUnused = unusedBox.checked; renderContent(); });
       extras.push(typeSelect, h('label', { class: 'toggle' }, unusedBox, 'Unused only'));
+    } else if (activeTab === 'networks') {
+      // Not part of hasActiveFilter: ticking it shows more rows, it does not narrow the list.
+      const emptyBox = h('input', { type: 'checkbox', checked: networksEmpty ? '' : null });
+      emptyBox.addEventListener('change', () => { networksEmpty = emptyBox.checked; renderContent(); });
+      extras.push(h('label', { class: 'toggle' }, emptyBox, 'Show empty'));
     }
 
     filtersBar.replaceChildren(searchInput, ...extras, filterStatus);
@@ -3410,15 +3416,18 @@ function mountDocker(host, box) {
         items.map(volumeRow),
         emptyMsg('volumes')));
     } else if (activeTab === 'networks') {
-      nodes.push(h('p', { class: 'sub docker-note' }, 'Containers on the same network reach each other by name.'));
-      const items = data.networks.filter((net) => matches(
-        q, net.name, net.driver,
-        (net.containers || []).map((m) => m.name + ' ' + (m.address || '')).join(' ')));
-      updateFilterStatus(items.length, data.networks.length);
+      nodes.push(h('p', { class: 'sub docker-note' },
+        'Containers on the same network reach each other by name. An internal network has no route out of the host.'));
+      const { rows, shown } = buildNetworkRows(q);
+      updateFilterStatus(shown, data.networks.length);
+      // With no filter, a list that is empty because every network is empty needs its own words.
+      const none = !hasActiveFilter() && data.networks.length > 0 && !networksEmpty
+        ? 'Every network is empty. Tick Show empty to list them.'
+        : emptyMsg('networks');
       nodes.push(table(
-        [h('th', { class: 'col-dot' }), 'Network', 'Driver', 'Containers'],
-        items.map(networkRow),
-        emptyMsg('networks')));
+        [h('th', { class: 'col-dot' }), 'Network', 'Driver', 'Subnet', 'Internal', 'Containers'],
+        rows,
+        none));
     }
 
     tableWrap.replaceChildren(...nodes);
@@ -3623,14 +3632,72 @@ function mountDocker(host, box) {
       actions(copyMini(vol.mountpoint || vol.name, 'Copy mountpoint')));
   }
 
-  function networkRow(net) {
-    const members = (net.containers || []).map((m) => m.name + (m.address ? ' (' + m.address + ')' : ''));
+  // Networks grouped by Compose project like the Containers tab; the rest go last, under
+  // "Other". Rows come back already flat, headers included, because table() takes rows.
+  function buildNetworkRows(q) {
+    // Which networks each container is on, counted over ALL networks: hiding the empty ones
+    // or typing in the filter must not change what "joins N networks" says.
+    const joined = new Map();
+    for (const net of data.networks) {
+      for (const m of net.containers || []) {
+        if (!joined.has(m.name)) joined.set(m.name, []);
+        joined.get(m.name).push(net.name);
+      }
+    }
+
+    const groups = new Map(); // project ('' = Other) -> networks
+    let shown = 0;
+    for (const net of data.networks) {
+      const members = net.containers || [];
+      // A search shows empty networks too (like a search expands the stacks): looking for
+      // "bridge" and being told there is no such network would be wrong.
+      if (members.length === 0 && !networksEmpty && !q) continue;
+      const memberText = members.map((m) => m.name + ' ' + (m.address || '')).join(' ');
+      if (!matches(q, net.name, net.driver, net.project, net.subnet, memberText)) continue;
+      const key = net.project || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(net);
+      shown++;
+    }
+
+    const projects = [...groups.keys()].filter((p) => p !== '').sort((a, b) => a.localeCompare(b));
+    if (groups.has('')) projects.push('');
+    const rows = [];
+    for (const project of projects) {
+      const nets = groups.get(project);
+      rows.push(row('docker-stack-row net-group',
+        h('td', { colspan: 6 },
+          h('span', { class: 'name' }, project || 'Other'),
+          h('span', { class: 'tag' }, count(nets.length, 'network', 'networks')))));
+      for (const net of nets) rows.push(networkRow(net, joined));
+    }
+    return { rows, shown };
+  }
+
+  function networkRow(net, joined) {
+    const members = net.containers || [];
     const inUse = members.length > 0;
     return row('',
       h('td', { class: 'col-dot' }, statusDot(inUse ? 'running' : 'stopped', inUse ? 'In use' : 'Empty')),
       h('td', {}, h('span', { class: 'name' }, net.name)),
       h('td', {}, net.driver),
-      h('td', {}, list(members)));
+      // Agents older than 0.16.1 send neither field: show a dash, not "no" or a blank.
+      h('td', { class: net.subnet ? 'mono' : 'sub' }, net.subnet || '—'),
+      h('td', { class: net.internal ? null : 'sub' }, net.internal ? 'internal' : '—'),
+      h('td', {}, members.length > 0 ? h('div', { class: 'net-chips' }, members.map((m) => memberChip(m, joined))) : '—'));
+  }
+
+  function memberChip(m, joined) {
+    // An empty state is an older agent: treat it as running rather than dim everything.
+    const dim = Boolean(m.state) && m.state !== 'running';
+    const stateText = ['exited', 'created', 'dead'].includes(m.state) ? 'stopped' : m.state;
+    const on = joined.get(m.name) || [];
+    return h('span', { class: dim ? 'net-chip net-chip-stopped' : 'net-chip' },
+      h('span', { class: 'mono' }, m.address ? m.name + ' · ' + m.address : m.name),
+      dim ? h('span', { class: 'net-chip-note' }, stateText) : null,
+      on.length >= 2
+        ? h('span', { class: 'tag', title: 'On: ' + on.join(', ') }, 'joins ' + on.length + ' networks')
+        : null);
   }
 
   // ---- inline Container Detail view (Logs | Inspect | Mounts)

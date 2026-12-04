@@ -598,6 +598,7 @@ type DockerVolume struct {
 type DockerNetworkMember struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	State   string `json:"state"` // the container's state (running, exited, …); "" from an agent older than 0.16.1
 }
 
 // DockerNetwork is one line of `docker network ls`, with who is on it.
@@ -606,6 +607,9 @@ type DockerNetwork struct {
 	Name       string                `json:"name"`
 	Driver     string                `json:"driver"`
 	Scope      string                `json:"scope"`
+	Internal   bool                  `json:"internal"` // no route out of the host (`internal: true` in Compose)
+	Subnet     string                `json:"subnet"`   // the first IPAM subnet, "" when there is none
+	Project    string                `json:"project"`  // Compose project (label), "" when Compose does not own it
 	Containers []DockerNetworkMember `json:"containers"`
 }
 

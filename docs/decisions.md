@@ -647,3 +647,35 @@ Format: `D-xx — title` · status · date
 - **What:** a third address, `factory_url`, with the same rules as the other two (`https://` only, a host, nothing after it, at most 2048 bytes, checked again by the page before it becomes an `href`), in the same `settings` table, changed by the same admin-only `PUT /api/settings/links` and returned to everybody in `GET /api/me`. The `PUT` now needs **all three** fields (a body without `factory_url` is a `400` and changes nothing). The sidebar shows **Factory-node** after Orchestra-node, with its sole badge (`web/factory-node-sole.svg`, copied from `otherDashboard/logo/sole`, embedded like the other two). The audit line `dashboard_links` carries the third address.
 - **Why:** factory-node is the third companion dashboard (otherDashboard OD-25), and the companions already link to each other and to headnode; headnode was the only one that left it out.
 - **Consequence:** no migration: it is a `settings` row, and no row means no link. An admin must fill the address in **Settings** before the link appears. A client that still sends only two fields now gets a `400` (the page sends all three).
+
+### D-96 — Reachability for audit: what the data proves and nothing more, built in four small steps from the Docker Networks page up to a map of hosts · accepted · 2026-12-04 · M18 is step 1; steps 2 to 4 are in "After the MVP" · refines D-70 and D-85
+- **What:** "who can reach what" is shown only where headnode knows it for certain:
+  - **container ↔ container** on one host: same Docker network means reachable on every port, different networks mean not;
+  - **outside → container**: the published ports and the address each is bound to (`0.0.0.0` means the network, `127.0.0.1` means the host only);
+  - **host ↔ host**: only the tunnels headnode manages.
+  
+  Four steps, each useful on its own:
+  1. **M18: the Docker Networks tab, made readable.** The agent adds a network's `internal` flag, its subnet and its Compose project (label `com.docker.compose.project`), and each member's state; the page groups networks by project, hides empty networks behind **Show empty**, shows members as chips, marks stopped members and marks a container that sits on two or more networks.
+  2. **Docker exposure on the Network tab.** A **Docker** section under the listeners: per container its published ports with their reach, its networks, and the containers it can reach. A short list of **findings** from fixed rules: a database or cache image published to the network, `network_mode: host`, a container on the default `bridge`, a container on another project's network. **Export** as JSON or CSV with the host and the time.
+  3. **A graph of one host,** a *Table · Graph* switch on that section: three fixed columns, Outside → Containers → Networks, drawn as plain SVG. Tunnels into or out of the host are nodes of the Outside column; one leads to that host's graph.
+  4. **Map: a graph of all hosts.** A grid of hosts grouped by headnode group, with online state and a count of network-reachable listeners; the only lines are **tunnels**. A click opens step 3 for that host.
+- **Why:** an audit view that draws a guess is worse than none, because "no line" reads as "not reachable". Each step uses data that step 1, M14 or the Docker session already has, so none needs a scan, a firewall parser, a graph library or a table in the database. Docker publishes ports past `ufw` (it writes its own iptables rules), which is the reason the published ports belong in an audit view at all; the page says so.
+- **Rejected:**
+  - Probing or scanning between hosts, and reading iptables, nftables or cloud firewalls (unknowable or a product of its own).
+  - Lines between hosts other than tunnels.
+  - A graph library or a force-directed layout (fixed columns and a grid are enough, and they stay readable).
+  - History and diffs of exposure, and the alert for a new open port (still held back, as in M15).
+  - D-85 rejected Docker's published ports as a *label on listener rows*. Step 2 does not change that: it is a separate section from the Docker session, and listeners stay as the host reports them.
+- **Consequence:**
+  - Steps 2 to 4 need the agent's Docker access (D-70); without it the Docker parts say they are not available.
+  - Findings about "database images" match on the image name and say so.
+  - Map: tunnels to hosts the viewer may not see are left out, and badges come from the heartbeat's listeners only (Docker data is live, per host).
+  - Step 1 changes the agent (0.16.1) and `docs/protocol.md`; older agents leave the new fields empty and the page still works.
+
+### D-97 — Networks tab: three small rules for what the page does with the new fields · accepted · 2026-12-04 · M18 · refines D-96
+- **What:**
+  - **"joins N networks"** counts the networks a container is on over *all* networks in the answer, never over the rows left after hiding empty networks or filtering.
+  - **A search shows empty networks too**, even with **Show empty** off (the same way a search expands the stacks on the Containers tab). **Show empty** is a display option, not a filter: it is not counted in "x of y" and **Clear** does not reset it.
+  - **A member with no `state`** (an agent older than 0.16.1) is shown as running, not dimmed. A state other than `running` dims the chip; `exited`, `created` and `dead` read "stopped", anything else (`paused`, `restarting`) shows its own word.
+- **Why:** the mark must not appear and disappear while someone types; a search for `bridge` must not answer "no such network" when it exists; and an old agent must look normal, not like a host whose containers are all down.
+- **Consequence:** all three live in the browser (`web/app.js`); the agent only sends the data. No endpoint, table or poll was added.
