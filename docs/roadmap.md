@@ -346,7 +346,7 @@ Not in M17: `enable` and `disable` at boot, a polkit rule, letting the dashboard
 
 ---
 
-## M18 — Docker Networks, made readable (D-96, step 1, D-97) · built, waits for its tests
+## M18 — Docker Networks, exposure and a graph of one host (D-96 steps 1 to 3, D-97) · built, waits for its tests (parts 1 to 4 written 2026-12-04; the "Done when" lines are not yet checked)
 The idea: the Networks tab of the Docker page lists every network with its members as one long line. It should show, at a glance, which project a network belongs to, whether it is internal, which members are stopped, and which containers join two networks. Read-only; nothing new to click except **Show empty**.
 
 - [x] Agent: each network gets `internal`, `subnet` (first IPAM config, empty if none) and `project` (label `com.docker.compose.project`); each member gets `state` (from the container list the agent already reads). Added to `protocol.DockerNetwork` and `DockerNetworkMember`, and to `docs/protocol.md`. Agent 0.16.1
@@ -356,7 +356,24 @@ The idea: the Networks tab of the Docker page lists every network with its membe
 
 **Done when:** on a host with two Compose projects, the tab groups their networks, hides `bridge`, `host` and `none` until Show empty is ticked, shows a stopped container as stopped, marks a container that is on a project's `default` and `internal` networks, and shows `internal` for a network declared `internal: true`; with an agent older than 0.16.1 the tab still loads, without those fields.
 
-Not in M18: published ports, findings, export, graphs (D-96 steps 2 to 4).
+**Part 2: clearer Networks tab** (page only)
+- [x] "joins N networks" names them: `also on: <network>, …`
+- [x] The Internal column explains itself: `internal` with the title "no internet access, not reachable from outside"; the note above the table says what *internal* and *also on* mean in one sentence each
+
+**Part 3: Exposure** (a new **Exposure** tab of the Docker page, next to Networks; the Docker session is already open there, so no new session and no second data source on the Network tab, D-85)
+- [x] Agent: each container gets `network_mode` (`HostConfig.NetworkMode` of the container list it already reads). Added to `protocol.DockerContainer` and `docs/protocol.md`. Agent 0.16.2
+- [x] Per container: published ports parsed from the existing `ports` strings, each with its reach (`0.0.0.0`/`::` → **Network**, `127.0.0.1`/`::1` → **Host only**, another address → **Only <address>**), its networks, and the containers it can reach (members of the same networks)
+- [x] **Findings**, fixed rules computed in the page, each with one line of why: a database or cache image (name contains `postgres`, `mysql`, `mariadb`, `redis`, `mongo`, `memcached`) published to the network; `network_mode` `host`; a running container on the default `bridge`; a container on a network of another Compose project. The page says the database rule matches on the image name
+- [x] One note: ports Docker publishes are not blocked by `ufw`
+- [x] **Export**: JSON and CSV of the table and findings, with the host name and the time, made in the browser
+
+**Part 4: Graph of one host** (a *Table · Graph* switch on the Exposure tab)
+- [x] Plain SVG, three fixed columns: **Outside** (one node per published port, marked Network or Host only) → **Containers** (grouped by project) → **Networks** (internal ones marked); lines for "port → container" and "container → network"; stopped containers dimmed
+- [x] Clicking a container highlights its lines and what it can reach; no drag, no zoom, no layout algorithm, no library
+
+**Done when:** (Part 1 as above) "also on" names the other network; on a host with a Compose project whose database is published on `0.0.0.0`, Exposure shows that port as Network and lists the finding; a container with `network_mode: host` is a finding; Export gives a JSON and a CSV with the host and the time; the Graph shows the same ports, containers and networks as the table, and a click highlights a container's lines; with an agent older than 0.16.2 the tab still loads, without the `host` finding.
+
+Not in M18: the Map of all hosts (D-96 step 4), tunnels in the graph, history or diffs of exposure, a "new open port" alert, scans and firewall rules.
 
 ---
 
@@ -372,4 +389,4 @@ Self-hosted runners need nothing new: pin `actions.runner.*` as Watched (M16) an
 
 From the backup discussion (OD-27, 2026-12-03). Backups run on each host with a ready-made tool installed by `infra-node`, and headnode watches them: pin the backup service as Watched (M16) and M15 alerts when it fails. headnode may later add a *stale* rule: for a Watched unit started by a timer, the agent reports when it last finished successfully, and the server alerts when that is older than N hours (26 hours for a daily backup). That catches a backup that never runs. Also possible: replace the "stop the service" step of the deploy checklist with `sqlite3 headnode.db ".backup <file>"`.
 
-From the reachability discussion (D-96, 2026-12-04), after M18 and in this order: **Docker exposure** on the Network tab (published ports with reach, fixed-rule findings, export), a **graph of one host** (Table · Graph switch, fixed columns), and a **Map** of all hosts with tunnels as the only lines.
+From the reachability discussion (D-96, 2026-12-04), exposure and the graph of one host moved into M18; what is left is a **Map** of all hosts with tunnels as the only lines.

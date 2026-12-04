@@ -737,7 +737,7 @@ The server joins the two ends of a connection: for each `incoming` on the source
 ← {"id":1,"ok":true,"command":"docker ps -a","containers":[
      {"id":"3f2a…","name":"web","image":"ghcr.io/x/app:9c1e2d4","image_id":"sha256:…","state":"running",
       "status":"Up 3 hours","created":"2026-11-22T08:00:00Z","ports":["0.0.0.0:8080->80/tcp"],
-      "project":"shop","service":"web","revision":"9c1e2d4…"}]}
+      "project":"shop","service":"web","revision":"9c1e2d4…","network_mode":"shop_default"}]}
 → {"id":2,"op":"inspect","container":"web"}
 ← {"id":2,"ok":true,"command":"docker inspect web","inspect":{…}}
 → {"id":3,"op":"logs","container":"web","tail":200}
@@ -769,7 +769,7 @@ The server joins the two ends of a connection: for each `incoming` on the source
 
 What each operation does, and what it checks (the agent checks everything the browser sends, because it should trust nobody):
 - **Names and ids.** A container is a name or id matching `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$` (at most 200 characters); an image is `sha256:` plus 64 hex characters, or the 64 hex characters alone; `tail` is 1 to 2000 (default 200); `what` is one of the three words; `action` one of the four. Anything else is answered `"ok":false` with the reason and **nothing is sent to Docker** (and nothing is reported as a change).
-- `containers` lists every container (`docker ps -a`), sorted by name. `ports` are like `0.0.0.0:8080->80/tcp` (or `80/tcp` when not published). `project` and `service` come from the Compose labels (`com.docker.compose.project`, `com.docker.compose.service`) and are `""` for a container Compose does not own. `revision` is the image's `org.opencontainers.image.revision` label, which `docker/metadata-action` sets in CI: it answers "which commit runs here" (empty when the image has none).
+- `containers` lists every container (`docker ps -a`), sorted by name. `ports` are like `0.0.0.0:8080->80/tcp` (or `80/tcp` when not published). `project` and `service` come from the Compose labels (`com.docker.compose.project`, `com.docker.compose.service`) and are `""` for a container Compose does not own. `revision` is the image's `org.opencontainers.image.revision` label, which `docker/metadata-action` sets in CI: it answers "which commit runs here" (empty when the image has none). Since agent 0.16.2 `network_mode` is the container's `HostConfig.NetworkMode` from the same list (`host`, `bridge`, a network name, `container:<id>`; no extra call to Docker), which the Exposure tab uses to flag host networking; an older agent leaves it out and the page treats it as empty.
 - `inspect` is `docker inspect` of one container, with **every environment value replaced by `(hidden)`** (`"DB_PASSWORD=(hidden)"`): the names show what is configured, the values stay on the host.
 - `logs` is the last `tail` lines of stdout and stderr together, at most 1 MB (`"truncated":true` when the beginning was cut). The Engine API multiplexes the two streams with an 8-byte header per frame when the container has no TTY; the agent demultiplexes it (a frame may be split across reads), and with a TTY the stream is raw.
 - `start`, `stop`, `restart` are `docker start|stop|restart <container>` (Docker's own default stop timeout, 10 s). A container that is already in that state is not an error (the Engine answers `304`).

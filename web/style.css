@@ -544,6 +544,37 @@ select.input { padding-right: 8px; }
 .net-chip .tag { margin-right: 0; }
 .net-chip-stopped { color: var(--text-muted); opacity: 0.7; }
 .net-chip-note { font-size: 12px; font-style: italic; }
+
+/* Exposure tab (M18, D-98): findings, the Table · Graph switch, and the graph. Colors are
+   tokens only; the graph is drawn with classes because SVG takes them like HTML does. */
+.exp-switch { display: inline-flex; gap: 4px; }
+.exp-switch .btn[aria-pressed="true"] { background: var(--bg-active); }
+.exp-heading { margin: 8px 0 4px; font-size: 13px; font-weight: 600; }
+.exp-findings { list-style: none; margin: 0 0 12px; padding: 0; }
+.exp-findings li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.exp-findings .tag { flex: none; }
+.exp-stopped td { color: var(--text-muted); }
+.exp-graph-wrap { overflow-x: auto; }
+.exp-graph { display: block; width: 100%; min-width: 760px; height: auto; }
+.exp-graph text { font-family: var(--font); font-size: 13px; fill: var(--text); }
+.exp-graph .exp-t2 { font-size: 11px; fill: var(--text-muted); }
+.exp-graph .exp-col { font-size: 12px; font-weight: 600; fill: var(--text-muted); }
+.exp-graph .exp-group { font-size: 12px; fill: var(--text-muted); }
+.exp-graph .exp-int { font-size: 11px; font-weight: 600; fill: var(--ok-text); text-anchor: end; }
+.exp-node rect { fill: var(--bg); stroke: var(--border-input); }
+.exp-node.exp-click { cursor: pointer; }
+.exp-node.exp-click:hover rect { stroke: var(--border-hover); }
+.exp-node:focus-visible { outline: 2px solid var(--focus); }
+.exp-port.network rect { stroke: var(--warn-text); }
+.exp-port.host rect { stroke: var(--ok); }
+.exp-node.sel rect { stroke: var(--accent); stroke-width: 2; fill: var(--bg-active); }
+.exp-node.reach rect, .exp-node.on rect { stroke: var(--accent); }
+.exp-node.stopped { opacity: 0.55; }
+.exp-node.off { opacity: 0.3; }
+.exp-edge { fill: none; stroke: var(--border-hover); stroke-width: 1.2; }
+.exp-edge.on { stroke: var(--accent); stroke-width: 2; }
+.exp-edge.reach { stroke: var(--accent); stroke-dasharray: 4 3; }
+.exp-edge.off, .exp-edge.stopped { opacity: 0.3; }
 .docker-id { display: inline-flex; align-items: center; gap: 4px; }
 .docker-copy-mini { width: 22px; height: 22px; }
 .docker-copy-mini svg { width: 13px; height: 13px; }

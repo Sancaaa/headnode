@@ -257,6 +257,11 @@ type engineContainer struct {
 	Labels map[string]string
 	State  string
 	Status string
+
+	// The list already carries HostConfig.NetworkMode ("host", "bridge", a network name),
+	// so the page can flag host networking without inspecting every container.
+	HostConfig struct{ NetworkMode string }
+
 	Mounts []struct {
 		Type string
 		Name string
@@ -317,17 +322,18 @@ func (c *dockerClient) containers(ctx context.Context) ([]protocol.DockerContain
 	out := make([]protocol.DockerContainer, 0, len(raw))
 	for _, rc := range raw {
 		out = append(out, protocol.DockerContainer{
-			ID:       rc.ID,
-			Name:     dockerContainerName(rc),
-			Image:    rc.Image,
-			ImageID:  rc.ImageID,
-			State:    rc.State,
-			Status:   rc.Status,
-			Created:  time.Unix(rc.Created, 0).UTC(),
-			Ports:    dockerPorts(rc),
-			Project:  rc.Labels[labelComposeProject],
-			Service:  rc.Labels[labelComposeService],
-			Revision: rc.Labels[labelRevision], // a container carries its image's labels
+			ID:          rc.ID,
+			Name:        dockerContainerName(rc),
+			Image:       rc.Image,
+			ImageID:     rc.ImageID,
+			State:       rc.State,
+			Status:      rc.Status,
+			Created:     time.Unix(rc.Created, 0).UTC(),
+			Ports:       dockerPorts(rc),
+			Project:     rc.Labels[labelComposeProject],
+			Service:     rc.Labels[labelComposeService],
+			Revision:    rc.Labels[labelRevision], // a container carries its image's labels
+			NetworkMode: rc.HostConfig.NetworkMode,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

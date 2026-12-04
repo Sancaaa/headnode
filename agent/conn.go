@@ -55,7 +55,9 @@ import (
 // in hello, D-93): an older agent refuses every change when it is not root, and sends no list.
 // 0.16.1 adds `internal`, `subnet` and `project` to each Docker network and `state` to each
 // member (D-96): an older agent leaves them out and the page shows the network without them.
-const Version = "0.16.1"
+// 0.16.2 adds `network_mode` to each Docker container (D-98): an older agent leaves it out
+// and the Exposure tab simply has no `host` finding.
+const Version = "0.16.2"
 
 const (
 	heartbeatInterval = 20 * time.Second

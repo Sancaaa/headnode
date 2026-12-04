@@ -134,7 +134,7 @@ func engineWith(composeFile, goneFile string) http.HandlerFunc {
 			            "com.docker.compose.project.working_dir":`+jsonString(filepath.Dir(composeFile))+`,
 			            "com.docker.compose.project.config_files":`+jsonString(composeFile)+`,
 			            "org.opencontainers.image.revision":"9c1e2d4aabbcc"},
-			  "State":"running","Status":"Up 3 hours",
+			  "State":"running","Status":"Up 3 hours","HostConfig":{"NetworkMode":"shop_default"},
 			  "Mounts":[{"Type":"volume","Name":"shop_db"}],
 			  "NetworkSettings":{"Networks":{"shop_default":{"IPAddress":"172.18.0.3"}}}},
 			 {"Id":"5b6c000000000000","Names":["/shop-db-1"],"Image":"postgres:16","ImageID":"sha256:bbb","Created":1763800000,
@@ -148,7 +148,7 @@ func engineWith(composeFile, goneFile string) http.HandlerFunc {
 			  "Labels":{"com.docker.compose.project":"gone","com.docker.compose.service":"app",
 			            "com.docker.compose.project.working_dir":`+jsonString(filepath.Dir(goneFile))+`,
 			            "com.docker.compose.project.config_files":`+jsonString(goneFile)+`},
-			  "State":"running","Status":"Up 1 day","NetworkSettings":{"Networks":{}}}
+			  "State":"running","Status":"Up 1 day","HostConfig":{"NetworkMode":"host"},"NetworkSettings":{"Networks":{}}}
 			]`)
 		case r.Method == http.MethodDelete && path == "/containers/web":
 			writeJSON(w, 409, `{"message":`+jsonString(dockerRefusal)+`}`)
@@ -352,6 +352,14 @@ func TestListsContainersImagesVolumesAndNetworks(t *testing.T) {
 	}
 	if resp.Containers[0].Name != "old-1" { // sorted by name
 		t.Errorf("first container = %q, want them sorted by name", resp.Containers[0].Name)
+	}
+	// M18: network_mode comes from the same list. shop-db-1 has no HostConfig at all, like
+	// an engine that leaves it out, and must come back empty rather than fail.
+	if web.NetworkMode != "shop_default" || resp.Containers[0].NetworkMode != "host" {
+		t.Errorf("network modes: web = %q, old-1 = %q, want shop_default and host", web.NetworkMode, resp.Containers[0].NetworkMode)
+	}
+	if db := resp.Containers[1]; db.Name != "shop-db-1" || db.NetworkMode != "" {
+		t.Errorf("shop-db-1 = %+v, want an empty network mode", db)
 	}
 
 	resp = ask(t, s, `{"id":2,"op":"images"}`)

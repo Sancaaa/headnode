@@ -572,6 +572,10 @@ type DockerContainer struct {
 	Project  string    `json:"project"`  // the Compose project, "" if Compose does not own it
 	Service  string    `json:"service"`  // the Compose service
 	Revision string    `json:"revision"` // the image's org.opencontainers.image.revision label: which commit runs here
+
+	// NetworkMode is HostConfig.NetworkMode ("host", "bridge", a network name, "container:<id>");
+	// "" from an agent older than 0.16.2.
+	NetworkMode string `json:"network_mode"`
 }
 
 // DockerImage is one line of `docker images`.
