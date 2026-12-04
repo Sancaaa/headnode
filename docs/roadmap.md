@@ -346,7 +346,7 @@ Not in M17: `enable` and `disable` at boot, a polkit rule, letting the dashboard
 
 ---
 
-## M18 — Docker Networks, exposure and a graph of one host (D-96 steps 1 to 3, D-97) · built, waits for its tests (parts 1 to 4 written 2026-12-04; the "Done when" lines are not yet checked)
+## M18 — Docker Networks, exposure and network graphs (D-96 to D-102) · built, waits for its tests (parts 1 to 5 written 2026-12-04; the "Done when" lines are not yet checked)
 The idea: the Networks tab of the Docker page lists every network with its members as one long line. It should show, at a glance, which project a network belongs to, whether it is internal, which members are stopped, and which containers join two networks. Read-only; nothing new to click except **Show empty**.
 
 - [x] Agent: each network gets `internal`, `subnet` (first IPAM config, empty if none) and `project` (label `com.docker.compose.project`); each member gets `state` (from the container list the agent already reads). Added to `protocol.DockerNetwork` and `DockerNetworkMember`, and to `docs/protocol.md`. Agent 0.16.1
@@ -373,7 +373,18 @@ The idea: the Networks tab of the Docker page lists every network with its membe
 
 **Done when:** (Part 1 as above) "also on" names the other network; on a host with a Compose project whose database is published on `0.0.0.0`, Exposure shows that port as Network and lists the finding; a container with `network_mode: host` is a finding; Export gives a JSON and a CSV with the host and the time; the Graph shows the same ports, containers and networks as the table, and a click highlights a container's lines; with an agent older than 0.16.2 the tab still loads, without the `host` finding.
 
-Not in M18: the Map of all hosts (D-96 step 4), tunnels in the graph, history or diffs of exposure, a "new open port" alert, scans and firewall rules.
+**Part 5: Network graphs with Cytoscape.js (D-100, D-101), replacing Part 4's graph and the export** (owner's review, 2026-12-04: the column graph read like the table with a filter, and the export is not needed)
+- [x] Remove the *Table · Graph* switch, the column SVG and **Export JSON / CSV** from the Exposure tab; it keeps its table, findings and notes
+- [x] Exposure marks an address in `100.64.0.0/10` as `Only <address> (Tailscale range)`
+- [x] Cytoscape.js, one pinned release, fetched by `start.sh` into `web/vendor/cytoscape/` like noVNC (D-52), loaded only by the two graph views
+- [x] **Sidebar → Network** (new page, everyone): a graph of the hosts the viewer may see; nodes are hosts (online or offline), the only edges are tunnels, with their direction and ports. Hover shows a card (OS, agent version, online since, listeners open to the network, open alerts, tunnels in and out). Click opens that host's Network tab in Graph mode
+- [x] **Host → Network tab**: a *List · Graph* switch. List is today's tab, unchanged. Graph opens the Docker session only when chosen and draws: the host in the middle; Compose projects as compound nodes holding their containers; Docker networks as nodes joined to their containers (internal ones marked); published ports and non-Docker listeners open to the network as port nodes joined to their container or to the host; Watched services as nodes on the host; tunnels in and out as nodes of the other host, which open that host's graph. Hover shows a card; click highlights the neighbours; double click opens the container in the Docker tab
+- [x] Pan, zoom, pinch, drag and **Fit** come from the library; the layout is its built-in force layout (`cose`), run once per draw; colours come from the page's CSS tokens, so dark and light both work
+- [x] Without Docker access, or with the host offline, the Graph shows what it has (listeners from the last heartbeat, tunnels) and says what is missing
+
+**Done when:** Exposure has no Graph and no Export, and a `100.x` address says Tailscale range; the sidebar Network page shows every visible host and one edge per tunnel, a hover card, and a click that lands on that host's Network tab in Graph mode; the host graph shows projects as groups, a container on two networks between them, a published database port as a port node, and tunnels as nodes that lead to the other host; pan, zoom, pinch and Fit work; a viewer does not see hosts or tunnels of groups they cannot see.
+
+Not in M18: history or diffs of exposure, a "new open port" alert, scans and firewall rules, lines between hosts other than tunnels, saving node positions.
 
 ---
 
@@ -389,4 +400,4 @@ Self-hosted runners need nothing new: pin `actions.runner.*` as Watched (M16) an
 
 From the backup discussion (OD-27, 2026-12-03). Backups run on each host with a ready-made tool installed by `infra-node`, and headnode watches them: pin the backup service as Watched (M16) and M15 alerts when it fails. headnode may later add a *stale* rule: for a Watched unit started by a timer, the agent reports when it last finished successfully, and the server alerts when that is older than N hours (26 hours for a daily backup). That catches a backup that never runs. Also possible: replace the "stop the service" step of the deploy checklist with `sqlite3 headnode.db ".backup <file>"`.
 
-From the reachability discussion (D-96, 2026-12-04), exposure and the graph of one host moved into M18; what is left is a **Map** of all hosts with tunnels as the only lines.
+From the reachability discussion (D-96, 2026-12-04), exposure and the graph of one host moved into M18; the map of all hosts became the sidebar Network page, M18 Part 5.

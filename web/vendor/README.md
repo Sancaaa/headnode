@@ -61,3 +61,27 @@ The page loads `web/vendor/novnc/core/rfb.js`. Because noVNC's license (MPL-2.0)
 applies to the files themselves, they are kept unmodified with their license text
 next to them. Then restart the server. Without these files everything else works,
 and the Screen page explains that the viewer library is missing.
+
+## Cytoscape.js (the Network graphs)
+
+The graph on the sidebar's **Network** page and the **Graph** mode of a host's Network
+tab (D-100, D-101) are drawn with Cytoscape.js 3.34.5 (MIT): one minified file,
+`web/vendor/cytoscape/cytoscape.min.js`, taken unmodified from the release tag.
+
+**On the server you do nothing:** `sudo sh start.sh` downloads it and checks its SHA-256
+(written in the script) before it builds. The folder is not in git.
+
+**On your own computer**, run this from the project root in PowerShell. It downloads the
+file from the same tag and refuses to keep it if the hash is not the one in `start.sh`:
+
+```powershell
+$base = "https://raw.githubusercontent.com/cytoscape/cytoscape.js/v3.34.5"
+New-Item -ItemType Directory -Force web\vendor\cytoscape | Out-Null
+Invoke-WebRequest "$base/dist/cytoscape.min.js" -OutFile web\vendor\cytoscape\cytoscape.min.js
+Invoke-WebRequest "$base/LICENSE" -OutFile web\vendor\cytoscape\LICENSE
+(Get-FileHash web\vendor\cytoscape\cytoscape.min.js -Algorithm SHA256).Hash   # e73eaa8c…561af
+Set-Content -NoNewline -Path web\vendor\cytoscape\VERSION -Value "3.34.5"
+```
+
+Then restart the server. Without the file everything else works, and the graph views say
+the library is missing.

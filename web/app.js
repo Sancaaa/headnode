@@ -67,7 +67,8 @@ const ICON_TUNNEL = 'M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3
 const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
 
 const ICON_OVERVIEW = 'M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5h-4.5zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5h-4.5z';
-const ICON_SETTINGS = 'M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M9.5 3v3M5.5 10v3';
+const ICON_NETWORK = 'M8 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM3.5 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12.5 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM7 5.7L4.5 10.2M9 5.7l2.5 4.5M5 11.5h6'; // three nodes joined
+const ICON_SETTINGS ='M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M9.5 3v3M5.5 10v3';
 
 // An address typed on the Profile is put in an href, so the page checks it again here, whatever the
 // server said: only https. A `javascript:` address in a link would run in headnode's own page (D-81).
@@ -2916,6 +2917,43 @@ function renderDockerPage(host) {
   return page;
 }
 
+// "0.0.0.0:8080->80/tcp" becomes a published port. An unpublished "80/tcp" has no "->" and is
+// skipped. The address can hold colons (":::8080" is "::" on port 8080), so the host port is
+// the digits after the LAST colon before the arrow, which the greedy (.*) gives for free.
+// Module level because the Exposure tab and the host graph both read the agent's `ports` strings.
+function parsePublished(text) {
+  const m = /^(.*):(\d+)->(\d+)\/(\w+)$/.exec(text);
+  return m ? { addr: m[1], pub: m[2], priv: m[3], proto: m[4] } : null;
+}
+
+// 100.64.0.0/10 is the shared range Tailscale gives its machines: an address there is reached by
+// the machines of that network, which is more than "this host" and less than "the network".
+function inTailscaleRange(addr) {
+  const m = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(addr);
+  return Boolean(m) && Number(m[1]) >= 64 && Number(m[1]) <= 127;
+}
+
+function reachOf(addr) {
+  if (addr === '0.0.0.0' || addr === '::') return { kind: 'network', label: 'Network' };
+  if (addr === '127.0.0.1' || addr === '::1') return { kind: 'host', label: 'Host only' };
+  return { kind: 'only', label: 'Only ' + addr + (inTailscaleRange(addr) ? ' (Tailscale range)' : '') };
+}
+
+// The published ports of one container. Docker lists a port once per address family
+// ("0.0.0.0:80" and ":::80"): the same port with the same reach is one entry, both addresses kept.
+function mergePublished(portStrings) {
+  const ports = [];
+  for (const text of portStrings || []) {
+    const p = parsePublished(text);
+    if (!p) continue;
+    const reach = reachOf(p.addr);
+    const same = ports.find((q) => q.pub === p.pub && q.priv === p.priv && q.proto === p.proto && q.reach === reach.label);
+    if (same) same.addrs.push(p.addr);
+    else ports.push({ pub: p.pub, priv: p.priv, proto: p.proto, kind: reach.kind, reach: reach.label, addrs: [p.addr] });
+  }
+  return ports;
+}
+
 // What a stack button will run, for the dialogs. The agent gives the start of the
 // command with the stack (`command`), built from the same labels it will use.
 function stackCommand(stack, action, volumes) {
@@ -2948,8 +2986,7 @@ function mountDocker(host, box) {
   let volumeType = 'all';      // all | named | anonymous
   let volumesUnused = false;
   let networksEmpty = false;   // show networks with no members (bridge, host, none, an unused _default)
-  let exposureView = 'table';  // table | graph
-  let graphSelected = null;    // the container clicked in the graph
+  let linkHandled = false;     // the ?container= of the address has been used
   const sorts = {
     containers: { key: null, asc: true },
     images: { key: 'size', asc: false },
@@ -3064,6 +3101,13 @@ function mountDocker(host, box) {
     if (results.some((result) => result.ok)) {
       loaded = true;
       renderAll();
+      // Once, after the first load: a link from the host graph names the container to open.
+      const wanted = location.hash.match(/[?&]container=([A-Za-z0-9_.%-]+)$/);
+      if (wanted && !linkHandled) {
+        linkHandled = true;
+        const name = decodeURIComponent(wanted[1]);
+        if (data.containers.some((c) => c.name === name)) openContainerDetail(name);
+      }
     }
   }
 
@@ -3288,8 +3332,6 @@ function mountDocker(host, box) {
   function renderFilters() {
     searchInput.placeholder = 'Filter ' + activeTab + '…';
     searchInput.value = search;
-    // The graph always draws the whole host (a half-drawn graph would read as "not connected").
-    searchInput.disabled = activeTab === 'exposure' && exposureView === 'graph';
     const extras = [];
 
     if (activeTab === 'containers') {
@@ -3314,21 +3356,6 @@ function mountDocker(host, box) {
       const emptyBox = h('input', { type: 'checkbox', checked: networksEmpty ? '' : null });
       emptyBox.addEventListener('change', () => { networksEmpty = emptyBox.checked; renderContent(); });
       extras.push(h('label', { class: 'toggle' }, emptyBox, 'Show empty'));
-    } else if (activeTab === 'exposure') {
-      const view = (id, label) => {
-        const b = button(label, 'btn btn-small', () => {
-          exposureView = id;
-          search = ''; // the graph has no filter, and a hidden one that still cuts the table would confuse
-          renderFilters();
-          renderContent();
-        });
-        b.setAttribute('aria-pressed', exposureView === id ? 'true' : 'false');
-        return b;
-      };
-      extras.push(
-        h('span', { class: 'exp-switch' }, view('table', 'Table'), view('graph', 'Graph')),
-        button('Export JSON', 'btn btn-small', () => exportExposure('json')),
-        button('Export CSV', 'btn btn-small', () => exportExposure('csv')));
     }
 
     filtersBar.replaceChildren(searchInput, ...extras, filterStatus);
@@ -3454,20 +3481,15 @@ function mountDocker(host, box) {
     } else if (activeTab === 'exposure') {
       const model = buildExposure();
       nodes.push(...exposureNotes(), findingsBlock(model.findings));
-      if (exposureView === 'graph') {
-        filterStatus.replaceChildren();
-        nodes.push(exposureGraph(model));
-      } else {
-        const items = model.items.filter((it) => matches(
-          q, it.c.name, it.c.image, it.c.project, it.c.service, it.c.state,
-          it.ports.map((p) => p.addrs.join(' ') + ' ' + p.pub + ' ' + p.priv + ' ' + p.reach).join(' '),
-          it.nets.map((n) => n.name).join(' '), it.reaches.join(' ')));
-        updateFilterStatus(items.length, model.items.length);
-        nodes.push(table(
-          [h('th', { class: 'col-dot' }), 'Container', 'Published ports', 'Networks', 'Can reach'],
-          items.map(exposureRow),
-          emptyMsg('containers')));
-      }
+      const items = model.items.filter((it) => matches(
+        q, it.c.name, it.c.image, it.c.project, it.c.service, it.c.state,
+        it.ports.map((p) => p.addrs.join(' ') + ' ' + p.pub + ' ' + p.priv + ' ' + p.reach).join(' '),
+        it.nets.map((n) => n.name).join(' '), it.reaches.join(' ')));
+      updateFilterStatus(items.length, model.items.length);
+      nodes.push(table(
+        [h('th', { class: 'col-dot' }), 'Container', 'Published ports', 'Networks', 'Can reach'],
+        items.map(exposureRow),
+        emptyMsg('containers')));
     }
 
     tableWrap.replaceChildren(...nodes);
@@ -3748,21 +3770,7 @@ function mountDocker(host, box) {
   // A name match on purpose (the page says so): the image is all the agent knows about what runs inside.
   const DB_IMAGE = /postgres|mysql|mariadb|redis|mongo|memcached/i;
 
-  // "0.0.0.0:8080->80/tcp" becomes a published port. An unpublished "80/tcp" has no "->" and is
-  // skipped. The address can hold colons (":::8080" is "::" on port 8080), so the host port is
-  // the digits after the LAST colon before the arrow, which the greedy (.*) gives for free.
-  function parsePublished(text) {
-    const m = /^(.*):(\d+)->(\d+)\/(\w+)$/.exec(text);
-    return m ? { addr: m[1], pub: m[2], priv: m[3], proto: m[4] } : null;
-  }
-
-  function reachOf(addr) {
-    if (addr === '0.0.0.0' || addr === '::') return { kind: 'network', label: 'Network' };
-    if (addr === '127.0.0.1' || addr === '::1') return { kind: 'host', label: 'Host only' };
-    return { kind: 'only', label: 'Only ' + addr };
-  }
-
-  // One entry per container, and the findings. Pure: the table, the graph and the export all read this.
+  // One entry per container, and the findings. Pure: it only reads what is loaded.
   function buildExposure() {
     const netsOf = new Map(); // container name -> the networks it is a member of
     for (const net of data.networks) {
@@ -3773,17 +3781,7 @@ function mountDocker(host, box) {
     }
 
     const items = data.containers.map((c) => {
-      // Docker lists a published port once per address family ("0.0.0.0:80" and ":::80"). Same
-      // port and same reach is one line here, with both addresses kept.
-      const ports = [];
-      for (const text of c.ports || []) {
-        const p = parsePublished(text);
-        if (!p) continue;
-        const reach = reachOf(p.addr);
-        const same = ports.find((q) => q.pub === p.pub && q.priv === p.priv && q.proto === p.proto && q.reach === reach.label);
-        if (same) same.addrs.push(p.addr);
-        else ports.push({ pub: p.pub, priv: p.priv, proto: p.proto, kind: reach.kind, reach: reach.label, addrs: [p.addr] });
-      }
+      const ports = mergePublished(c.ports);
       const nets = netsOf.get(c.name) || [];
       // Same network means every port is reachable (D-96). A stopped member is left out; an empty
       // state is an agent older than 0.16.1, which is treated as running (D-97).
@@ -3842,7 +3840,8 @@ function mountDocker(host, box) {
     return [
       h('p', { class: 'sub docker-note' },
         'Ports that Docker publishes are not blocked by ufw: Docker writes its own firewall rules, and ufw\'s rules do not apply to them. ' +
-        'Network means any address that can reach this host; Host only means this host alone.'),
+        'Network means any address that can reach this host; Host only means this host alone; ' +
+        'an address in 100.64.0.0/10 is Tailscale\'s range, so the machines of that network reach it.'),
       h('p', { class: 'sub docker-note' },
         'The database rule matches on the image name (postgres, mysql, mariadb, redis, mongo, memcached), so a database under another name is not found. ' +
         'Containers that share a network reach each other on every port; stopped containers are left out.'),
@@ -3875,231 +3874,6 @@ function mountDocker(host, box) {
       h('td', {}, portNodes.length > 0 ? portNodes : '—'),
       h('td', {}, it.hostMode && netNames.length === 0 ? 'host' : list(netNames)),
       h('td', {}, containerLinks(it.reaches)));
-  }
-
-  // ---- Export: made here with a Blob, so nothing is sent anywhere and no endpoint exists for it.
-
-  function exposureJSON(model, hostName, at) {
-    return {
-      host: hostName,
-      exported_at: at,
-      containers: model.items.map((it) => ({
-        name: it.c.name, project: it.c.project, image: it.c.image, state: it.c.state, network_mode: it.c.network_mode || '',
-        published_ports: it.ports.map((p) => ({
-          host_port: Number(p.pub), container_port: Number(p.priv), protocol: p.proto, addresses: p.addrs, reach: p.reach,
-        })),
-        networks: it.nets.map((n) => n.name),
-        can_reach: it.reaches,
-      })),
-      findings: model.findings.map((f) => ({ rule: f.rule, container: f.container, text: f.text })),
-    };
-  }
-
-  // One flat file: a `record` column says whether the row is a container (one per published port,
-  // or one with no port) or a finding, so the table and the findings travel together.
-  function exposureCSV(model, hostName, at) {
-    const rows = [['host', 'exported_at', 'record', 'container', 'project', 'state', 'image',
-      'addresses', 'published', 'reach', 'networks', 'can_reach', 'finding']];
-    for (const it of model.items) {
-      const common = [hostName, at, 'container', it.c.name, it.c.project, it.c.state, it.c.image];
-      const tail = [it.nets.map((n) => n.name).join('; '), it.reaches.join('; '), ''];
-      if (it.ports.length === 0) rows.push([...common, '', '', '', ...tail]);
-      for (const p of it.ports) {
-        rows.push([...common, p.addrs.join(' '), p.pub + '->' + p.priv + '/' + p.proto, p.reach, ...tail]);
-      }
-    }
-    for (const f of model.findings) {
-      rows.push([hostName, at, 'finding', f.container, '', '', '', '', '', '', '', '', f.rule + ': ' + f.text]);
-    }
-    return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
-  }
-
-  function csvCell(value) {
-    let s = String(value == null ? '' : value);
-    // A spreadsheet runs a cell that starts with = + - or @ as a formula, and these names come
-    // from containers: a leading quote makes it plain text.
-    if (/^[=+\-@\t\r]/.test(s)) s = '\'' + s;
-    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  }
-
-  function exportExposure(kind) {
-    const model = buildExposure();
-    const at = new Date().toISOString();
-    const stamp = at.slice(0, 19).replace(/:/g, '-');
-    const base = 'exposure-' + host.name.replace(/[^A-Za-z0-9._-]+/g, '-') + '-' + stamp;
-    const text = kind === 'json'
-      ? JSON.stringify(exposureJSON(model, host.name, at), null, 2) + '\n'
-      : exposureCSV(model, host.name, at);
-    const url = URL.createObjectURL(new Blob([text], { type: kind === 'json' ? 'application/json' : 'text/csv' }));
-    const link = h('a', { href: url, download: base + '.' + kind });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  // ---- Graph of one host (D-96 step 3): plain SVG, three fixed columns. A position is the
-  // column and the order of the rows: there is no layout algorithm, so nothing can be "laid
-  // out wrong", and the picture holds exactly what the table holds.
-
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  function svgEl(tag, attrs, ...children) {
-    const el = document.createElementNS(SVG_NS, tag);
-    for (const [name, value] of Object.entries(attrs || {})) {
-      if (value != null && value !== false) el.setAttribute(name, value);
-    }
-    for (const child of children.flat()) if (child != null && child !== false) el.append(child);
-    return el;
-  }
-
-  const clip = (text, max) => (text.length > max ? text.slice(0, max - 1) + '…' : text);
-
-  function exposureGraph(model) {
-    if (model.items.length === 0) return h('div', { class: 'empty small' }, 'No containers.');
-    const NODE_H = 38;
-    const STEP = 46;      // node height plus the gap under it
-    const LABEL = 24;     // the project label above a group of containers
-    const TOP = 30;       // room for the column titles
-    const WIDTH = 880;
-    const COL = { out: { x: 8, w: 200 }, ctr: { x: 330, w: 220 }, net: { x: 672, w: 200 } };
-
-    // Containers: grouped by project, "Other" last, in the order the table has them.
-    const groups = new Map();
-    for (const it of model.items) {
-      const key = it.c.project || '';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(it);
-    }
-    const keys = [...groups.keys()].filter((k) => k !== '').sort((a, b) => a.localeCompare(b));
-    if (groups.has('')) keys.push('');
-
-    const labels = [];
-    const ctrs = []; // { it, y }
-    let y = TOP;
-    for (const key of keys) {
-      labels.push({ text: key || 'Other', y: y + 14 });
-      y += LABEL;
-      for (const it of groups.get(key)) {
-        ctrs.push({ it, y });
-        y += STEP;
-      }
-    }
-    const ctrY = new Map(ctrs.map((e) => [e.it.c.name, e.y]));
-
-    // Outside: one node per published port, in the order of the containers it belongs to.
-    const ports = [];
-    let py = TOP;
-    for (const { it } of ctrs) {
-      for (const p of it.ports) {
-        ports.push({ it, p, y: py });
-        py += STEP;
-      }
-    }
-
-    // Networks: only those a listed container is on (an empty one has no line), by project then name.
-    const seen = new Map();
-    for (const { it } of ctrs) for (const net of it.nets) seen.set(net.name, net);
-    const nets = [...seen.values()].sort((a, b) =>
-      (a.project || '￿').localeCompare(b.project || '￿') || a.name.localeCompare(b.name));
-    const netY = new Map();
-    let ny = TOP;
-    for (const net of nets) {
-      netY.set(net.name, ny);
-      ny += STEP;
-    }
-
-    // What a click shows: the clicked container, the containers that share a network with it
-    // (the ones it can reach), and the networks it is on.
-    const sel = graphSelected && ctrY.has(graphSelected) ? model.items.find((it) => it.c.name === graphSelected) : null;
-    const reach = new Set(sel ? sel.reaches : []);
-    const selNets = new Set(sel ? sel.nets.map((n) => n.name) : []);
-
-    const edges = [];
-    const curve = (x1, y1, x2, y2) => {
-      const dx = (x2 - x1) / 2;
-      return 'M' + x1 + ' ' + y1 + ' C' + (x1 + dx) + ' ' + y1 + ',' + (x2 - dx) + ' ' + y2 + ',' + x2 + ' ' + y2;
-    };
-    const edge = (d, cls, title) => edges.push(svgEl('path', { d, class: 'exp-edge' + cls }, svgEl('title', {}, title)));
-    for (const { it, p, y: top } of ports) {
-      const cls = !sel ? '' : it === sel ? ' on' : ' off';
-      edge(curve(COL.out.x + COL.out.w, top + NODE_H / 2, COL.ctr.x, ctrY.get(it.c.name) + NODE_H / 2), cls,
-        p.pub + '/' + p.proto + ' → ' + it.c.name);
-    }
-    for (const { it } of ctrs) {
-      for (const net of it.nets) {
-        // Besides the clicked container's own lines, the lines of the containers it can reach, on
-        // the networks they share: they say why those containers are reachable.
-        const cls = !sel ? '' : it === sel ? ' on' : reach.has(it.c.name) && selNets.has(net.name) ? ' reach' : ' off';
-        edge(curve(COL.ctr.x + COL.ctr.w, ctrY.get(it.c.name) + NODE_H / 2, COL.net.x, netY.get(net.name) + NODE_H / 2),
-          cls + (it.running ? '' : ' stopped'), it.c.name + ' → ' + net.name);
-      }
-    }
-
-    // One node: a box with a title line, and a second line when there is something to say.
-    // max is how many characters of the first line fit (SVG text does not wrap); the full text is in the tooltip.
-    const node = (cls, col, top, line1, line2, title, extra, max = 26) => {
-      const mid = line2 ? 16 : 24;
-      return svgEl('g', { class: 'exp-node ' + cls },
-        svgEl('title', {}, title),
-        svgEl('rect', { x: col.x, y: top, width: col.w, height: NODE_H, rx: 4 }),
-        svgEl('text', { x: col.x + 10, y: top + mid }, clip(line1, max)),
-        line2 ? svgEl('text', { x: col.x + 10, y: top + 30, class: 'exp-t2' }, clip(line2, 30)) : null,
-        extra);
-    };
-
-    const nodes = [];
-    for (const { it, p, y: top } of ports) {
-      const cls = 'exp-port ' + p.kind + (!sel ? '' : it === sel ? ' on' : ' off');
-      nodes.push(node(cls, COL.out, top, p.pub + ' → ' + p.priv + '/' + p.proto, p.reach,
-        p.addrs.join(', ') + ' → ' + it.c.name));
-    }
-    for (const { it, y: top } of ctrs) {
-      const name = it.c.name;
-      const cls = 'exp-click' + (it.running ? '' : ' stopped') +
-        (!sel ? '' : it === sel ? ' sel' : reach.has(name) ? ' reach' : ' off');
-      const g = node(cls, COL.ctr, top, name, !it.running ? 'stopped' : it.hostMode ? 'host network' : '', name);
-      g.setAttribute('tabindex', '0');
-      g.setAttribute('role', 'button');
-      g.setAttribute('aria-pressed', it === sel ? 'true' : 'false');
-      g.setAttribute('aria-label', name);
-      g.dataset.container = name;
-      const pick = () => {
-        graphSelected = it === sel ? null : name;
-        renderContent();
-        const again = tableWrap.querySelector('[data-container="' + name + '"]'); // names are [A-Za-z0-9_.-]: safe in a selector
-        if (again) again.focus();
-      };
-      g.addEventListener('click', pick);
-      g.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          pick();
-        }
-      });
-      nodes.push(g);
-    }
-    for (const net of nets) {
-      const cls = !sel ? '' : selNets.has(net.name) ? ' on' : ' off';
-      const mark = net.internal ? svgEl('text', { x: COL.net.x + COL.net.w - 8, y: netY.get(net.name) + 16, class: 'exp-int' }, 'internal') : null;
-      nodes.push(node('exp-net' + cls, COL.net, netY.get(net.name), net.name, net.subnet,
-        net.name + (net.internal ? ' (internal: no internet access, not reachable from outside)' : ''), mark,
-        net.internal ? 16 : 26)); // the "internal" mark sits on the right of the first line
-    }
-
-    const height = Math.max(y, py, ny) + 6;
-    const svg = svgEl('svg', {
-      class: 'exp-graph', viewBox: '0 0 ' + WIDTH + ' ' + height, role: 'group',
-      'aria-label': 'Published ports, containers and networks of this host',
-    },
-    svgEl('text', { x: COL.out.x, y: 16, class: 'exp-col' }, 'Outside'),
-    svgEl('text', { x: COL.ctr.x, y: 16, class: 'exp-col' }, 'Containers'),
-    svgEl('text', { x: COL.net.x, y: 16, class: 'exp-col' }, 'Networks'),
-    labels.map((l) => svgEl('text', { x: COL.ctr.x, y: l.y, class: 'exp-group' }, l.text)),
-    edges, nodes);
-    return h('div', {},
-      h('p', { class: 'sub docker-note' },
-        'Click a container to see its lines and the containers it can reach. Dimmed: stopped. Orange border: reachable from the network; green: this host only.'),
-      h('div', { class: 'exp-graph-wrap' }, svg));
   }
 
   // ---- inline Container Detail view (Logs | Inspect | Mounts)
@@ -5391,8 +5165,16 @@ function renderNetworkPage(host) {
     return page;
   }
   const box = h('div', {});
-  page.push(box);
-  mountNetwork(host, box);
+  // List is the tab as it was; Graph is the same page with ?view=graph (M18 Part 5, D-100).
+  const graph = /\?view=graph$/.test(location.hash);
+  const lead = networkViewSwitch(host, graph ? 'graph' : 'list');
+  if (graph) {
+    page.push(box);
+    mountHostGraph(host, box, lead);
+  } else {
+    page.push(h('div', { class: 'graph-bar' }, lead), box);
+    mountNetwork(host, box);
+  }
   return page;
 }
 
@@ -5470,6 +5252,603 @@ function mountNetwork(first, box) {
   draw();
   pageSession = { dispose() { disposed = true; } };
 }
+
+// ------------------------------------------------------------- Network graphs (M18 Part 5)
+
+// Two graphs drawn by Cytoscape.js (D-100, D-101): the sidebar's Network page (the hosts you can see,
+// joined by tunnels) and the Graph mode of a host's Network tab (that host with its Docker, its ports,
+// its Watched services and its tunnels). A line is only ever a thing headnode knows for certain (D-96):
+// a tunnel, a Docker network, a published port or a service. Never a guess about who can reach whom.
+
+// The library is a big file that only these two views need, so it is added to the page when the first
+// graph is opened, not for every visit (D-101). It is served by headnode itself (start.sh fetches it).
+let cytoscapeLoading = null;
+function loadCytoscape() {
+  if (window.cytoscape) return Promise.resolve(window.cytoscape);
+  if (!cytoscapeLoading) {
+    cytoscapeLoading = new Promise((resolve, reject) => {
+      const script = h('script', { src: '/vendor/cytoscape/cytoscape.min.js' });
+      script.onload = () => (window.cytoscape ? resolve(window.cytoscape) : reject(new Error('Cytoscape did not start')));
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('Cytoscape could not be loaded'));
+      };
+      document.head.append(script);
+    }).catch((err) => {
+      cytoscapeLoading = null; // a later visit may try again, after start.sh has fetched the file
+      throw err;
+    });
+  }
+  return cytoscapeLoading;
+}
+
+const GRAPH_MISSING = 'The graph library is missing on this server. Run start.sh again (it downloads Cytoscape.js), ' +
+  'then open this page again.';
+
+// The page's own colours, read from its CSS tokens at draw time: Cytoscape styles take colour values,
+// not var(--x), and reading them here is what makes the dark and the light theme both work.
+function graphColors() {
+  const css = getComputedStyle(document.documentElement);
+  const token = (name) => css.getPropertyValue(name).trim();
+  return {
+    bg: token('--bg'), bgActive: token('--bg-active'), border: token('--border-input'), borderHover: token('--border-hover'),
+    text: token('--text'), muted: token('--text-muted'), accent: token('--accent'), ok: token('--ok'),
+    warn: token('--warn-text'), danger: token('--danger'), font: token('--font'),
+  };
+}
+
+function graphStyle(c) {
+  return [
+    { selector: 'node', style: {
+      label: 'data(label)', color: c.text, 'font-family': c.font, 'font-size': 11,
+      'text-valign': 'bottom', 'text-margin-y': 5, 'text-wrap': 'ellipsis', 'text-max-width': 120,
+      'background-color': c.bg, 'border-width': 2, 'border-color': c.border, width: 24, height: 24,
+    } },
+    { selector: 'node.host', style: { shape: 'round-rectangle', width: 34, height: 34, 'font-size': 12, 'font-weight': 'bold' } },
+    { selector: 'node.remote', style: { width: 28, height: 28 } },
+    { selector: 'node.online', style: { 'background-color': c.ok, 'border-color': c.ok } },
+    { selector: 'node.offline', style: { 'background-color': c.bgActive, 'border-color': c.muted, color: c.muted } },
+    // A Compose project: a compound node that holds its containers.
+    { selector: 'node.project', style: {
+      shape: 'round-rectangle', 'background-color': c.bgActive, 'background-opacity': 0.5, 'border-style': 'dashed',
+      'border-color': c.borderHover, 'border-width': 1, 'text-valign': 'top', 'text-margin-y': -6, color: c.muted, padding: 16,
+    } },
+    { selector: 'node.container', style: { shape: 'round-rectangle', 'border-color': c.ok } },
+    { selector: 'node.container.stopped', style: { 'border-color': c.muted, opacity: 0.45 } },
+    { selector: 'node.network', style: { shape: 'ellipse', 'background-color': c.bgActive, 'border-color': c.accent } },
+    // Internal: no route out of the host, so it is drawn in the warning colour with a dashed border.
+    { selector: 'node.network.internal', style: { 'border-style': 'dashed', 'border-color': c.warn } },
+    { selector: 'node.port', style: { shape: 'hexagon', width: 20, height: 20, 'font-size': 10 } },
+    { selector: 'node.port.exposed', style: { 'border-color': c.warn } },
+    { selector: 'node.port.hostonly', style: { 'border-color': c.ok } },
+    { selector: 'node.service', style: { shape: 'tag', 'border-color': c.accent } },
+    { selector: 'node.service.down', style: { 'border-color': c.danger, 'background-color': c.danger } },
+    { selector: 'edge', style: {
+      width: 1.2, 'line-color': c.borderHover, 'curve-style': 'bezier',
+      'target-arrow-color': c.borderHover, 'target-arrow-shape': 'none', 'arrow-scale': 0.9,
+    } },
+    { selector: 'edge.directed', style: { 'target-arrow-shape': 'triangle', width: 1.6 } },
+    { selector: 'edge[label]', style: {
+      label: 'data(label)', 'font-family': c.font, 'font-size': 10, color: c.muted, 'text-rotation': 'autorotate',
+      'text-background-color': c.bg, 'text-background-opacity': 1, 'text-background-padding': 2,
+    } },
+    { selector: 'edge.inactive', style: { 'line-style': 'dashed', opacity: 0.6 } },
+    { selector: '.focus', style: { 'border-width': 3, 'border-color': c.accent } },
+    { selector: '.dim', style: { opacity: 0.15 } },
+  ];
+}
+
+// The card under the mouse: a title and label/value rows, built with h() like the rest of the page.
+function graphCardNodes(tip) {
+  return [
+    h('div', { class: 'graph-card-title' }, tip.title),
+    (tip.rows || []).filter(([, value]) => value != null && value !== '').map(([label, value]) =>
+      h('div', { class: 'graph-card-row' }, h('span', {}, label), h('span', {}, String(value)))),
+  ];
+}
+
+// The one function both graphs share. It puts a bar (the caller's `lead` buttons and Fit) and a box into
+// `box`, and draws `elements` in it with the library's own force layout, run once. Pan, zoom, pinch and
+// drag are the library's. Nothing is remembered: positions are not saved, and a new draw lays out again.
+// `box` must be on the page already (Cytoscape measures it). Each element's data.tip is what its card shows.
+function createGraph(cytoscape, box, { lead = [], elements, onTap, onDoubleTap }) {
+  const canvas = h('div', { class: 'graph-canvas' });
+  const card = h('div', { class: 'graph-card', hidden: '' });
+  const wrap = h('div', { class: 'graph-wrap' }, canvas, card);
+  const fit = button('Fit', 'btn btn-small', () => cy.fit(undefined, 30));
+  box.replaceChildren(h('div', { class: 'graph-bar' }, lead, fit), wrap);
+
+  const cy = cytoscape({
+    container: canvas,
+    elements,
+    style: graphStyle(graphColors()),
+    layout: { name: 'cose', animate: false, padding: 30, nodeRepulsion: 9000, idealEdgeLength: 90, nodeDimensionsIncludeLabels: true },
+    minZoom: 0.2, maxZoom: 3, wheelSensitivity: 0.3,
+    boxSelectionEnabled: false, autounselectify: true,
+  });
+
+  // The card follows the mouse, and stays inside the box. Its position is set through the DOM, not a
+  // style attribute: the Content-Security-Policy allows that (design.md, D-19).
+  const place = (event) => {
+    if (card.hidden || !event.originalEvent) return;
+    const rect = wrap.getBoundingClientRect();
+    const x = event.originalEvent.clientX - rect.left;
+    const y = event.originalEvent.clientY - rect.top;
+    card.style.left = Math.max(4, Math.min(x + 14, rect.width - card.offsetWidth - 4)) + 'px';
+    card.style.top = Math.max(4, Math.min(y + 14, rect.height - card.offsetHeight - 4)) + 'px';
+  };
+  cy.on('mouseover', 'node, edge', (event) => {
+    const tip = event.target.data('tip');
+    if (!tip) return;
+    card.replaceChildren(...graphCardNodes(tip));
+    card.hidden = false;
+    place(event);
+    canvas.style.cursor = event.target.hasClass('go') ? 'pointer' : '';
+  });
+  cy.on('mousemove', 'node, edge', place);
+  cy.on('mouseout', 'node, edge', () => { card.hidden = true; canvas.style.cursor = ''; });
+  cy.on('grab viewport', () => { card.hidden = true; }); // while a node is dragged or the view moves
+
+  // Click on a node, or on the background (target is the core then). A second click on the same node
+  // within 350 ms is a double click: the library has no event for it, and it is two lines here.
+  let last = { id: null, at: 0 };
+  cy.on('tap', (event) => {
+    if (event.target === cy) {
+      if (onTap) onTap(null);
+      return;
+    }
+    if (!event.target.isNode()) return;
+    const node = event.target;
+    const now = Date.now();
+    const double = last.id === node.id() && now - last.at < 350;
+    last = { id: node.id(), at: now };
+    if (double && onDoubleTap) onDoubleTap(node);
+    else if (onTap) onTap(node);
+  });
+
+  // Highlight a node's neighbours (and, for a project, what its containers touch); everything else dims.
+  // A neighbour's parent project is kept lit, or the box around a lit container would fade out.
+  const focus = (node) => {
+    cy.elements().removeClass('dim focus');
+    if (!node) return;
+    const own = node.isParent() ? node.union(node.descendants()) : node;
+    const near = own.closedNeighborhood();
+    cy.elements().not(near.union(near.ancestors())).addClass('dim');
+    node.addClass('focus');
+  };
+
+  // The theme can change while the page is open: read the tokens again.
+  const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+  const restyle = () => cy.style(graphStyle(graphColors()));
+  scheme.addEventListener('change', restyle);
+
+  return {
+    focus,
+    destroy() {
+      scheme.removeEventListener('change', restyle);
+      cy.destroy();
+    },
+  };
+}
+
+// What the hover card of a host says. `alerts` is null when the list could not be read, and then
+// the count is a dash rather than a 0 that would look like "all is well".
+// There is no "online since" in what the server sends (it gives the machine's uptime from the
+// heartbeat, and when it was last seen), so the card says "Host uptime".
+function hostTip(host, { tunnels = [], alerts = null } = {}) {
+  const hb = host.heartbeat;
+  let open = '—';
+  if (alerts) open = String(alerts.filter((a) => a.host === host.id && a.severity !== 'info').length);
+  let listening;
+  if (!host.can_shell) listening = 'not shown to you';
+  else if (!host.online) listening = 'not known: offline';
+  else if (!versionAtLeast(host.version, TUNNEL_AGENT_FROM)) listening = 'not reported: old agent';
+  else listening = String((host.listeners || []).filter((l) => l.reach === 'network' && !l.tunnel).length);
+  const out = tunnels.filter((t) => t.src_host === host.id).length;
+  const inn = tunnels.filter((t) => t.dst_host === host.id).length;
+  return {
+    title: host.name + (host.online ? '' : ' (offline)'),
+    rows: [
+      ['OS', [host.os, host.arch].filter(Boolean).join(' ')],
+      ['Agent', host.version + (host.update_available ? ' (update available)' : '')],
+      host.online
+        ? ['Host uptime', hb ? formatDuration(hb.uptime_sec) : '']
+        : ['Last seen', host.last_seen_at ? relativeTime(host.last_seen_at) : 'never connected'],
+      ['Open to the network', listening],
+      ['Open alerts', open],
+      ['Tunnels', 'out ' + out + ' · in ' + inn],
+    ],
+  };
+}
+
+function tunnelTip(t) {
+  return {
+    title: t.src_name + ':' + t.src_port + ' → ' + t.dst_name + ':' + t.dst_port,
+    rows: [
+      ['State', ucfirst(t.status_text || t.status)],
+      ['Connections', t.status === 'active' ? String(t.connections) : ''],
+      ['Created by', t.created_by_name],
+      ['Note', t.note],
+    ],
+  };
+}
+
+// A bar with the caller's buttons and one line of words: what the graph shows when it has no graph.
+function graphMessage(box, lead, text) {
+  box.replaceChildren(h('div', { class: 'graph-bar' }, lead), h('div', { class: 'notice' }, text));
+}
+
+// ----- the sidebar's Network page: hosts, and the tunnels between them
+
+function renderNetworkMap(hosts) {
+  const box = h('div', {});
+  mountNetworkMap(hosts, box);
+  return [
+    pageHead('Network',
+      'The hosts you can see, joined by the tunnels headnode manages. Hover a host for its details; click it to open its own graph.'),
+    box,
+  ];
+}
+
+function mountNetworkMap(firstHosts, box) {
+  let disposed = false;
+  let graph = null;
+  let drawing = 0; // a slow answer for an older draw is dropped
+  const lead = [iconButton('Refresh', ICON_REFRESH, () => draw(false))];
+
+  async function draw(useGiven) {
+    const mine = ++drawing;
+    const [hostsRes, tunnelsRes, alertsRes, cytoscape] = await Promise.all([
+      useGiven ? { ok: true, data: firstHosts } : api('GET', '/api/hosts'),
+      api('GET', '/api/tunnels'),
+      api('GET', '/api/alerts'),
+      loadCytoscape().catch(() => null),
+    ]);
+    if (disposed || mine !== drawing) return;
+    if (graph) {
+      graph.destroy();
+      graph = null;
+    }
+    if (!hostsRes.ok) return graphMessage(box, lead, errorText(hostsRes));
+    const hosts = hostsRes.data;
+    if (hosts.length === 0) return graphMessage(box, lead, 'No hosts yet.');
+    if (!cytoscape) return graphMessage(box, lead, GRAPH_MISSING);
+
+    // The server only lists tunnels the person may see, and these hosts are only the ones they may see.
+    // A tunnel whose other end is not in that list is not drawn at all (D-100): not even as a lone line.
+    const visible = new Set(hosts.map((host) => host.id));
+    const tunnels = (tunnelsRes.ok ? tunnelsRes.data.tunnels || [] : []).filter((t) => visible.has(t.src_host) && visible.has(t.dst_host));
+    const alerts = alertsRes.ok ? alertsRes.data : null;
+
+    const elements = hosts.map((host) => ({
+      group: 'nodes',
+      data: { id: 'h:' + host.id, label: host.name, hostId: host.id, canShell: host.can_shell, tip: hostTip(host, { tunnels, alerts }) },
+      classes: 'host go ' + (host.online ? 'online' : 'offline'),
+    }));
+    for (const t of tunnels) {
+      elements.push({
+        group: 'edges',
+        // The source listens and the destination connects out, so the traffic goes toward the destination.
+        data: { id: 't:' + t.id, source: 'h:' + t.src_host, target: 'h:' + t.dst_host, label: t.src_port + ' → ' + t.dst_port, tip: tunnelTip(t) },
+        classes: 'directed' + (t.status === 'active' ? '' : ' inactive'),
+      });
+    }
+
+    graph = createGraph(cytoscape, box, {
+      lead,
+      elements,
+      // The Network tab of a host needs the role of a shell; without it the host's own page is the place.
+      onTap: (node) => {
+        if (!node) return;
+        const id = node.data('hostId');
+        location.hash = node.data('canShell') ? networkHref(id) + '?view=graph' : hostLink(id);
+      },
+    });
+    box.append(h('p', { class: 'sub graph-notes' },
+      'Only tunnels are drawn: there is no line between hosts that can merely reach each other, because headnode cannot know that. ' +
+      'Dashed lines are tunnels that are not active. Hosts and tunnels of groups you cannot see are not shown.' +
+      (tunnelsRes.ok ? '' : ' The tunnels could not be read just now.')));
+  }
+
+  draw(true);
+  pageSession = {
+    dispose() {
+      disposed = true;
+      if (graph) graph.destroy();
+    },
+  };
+}
+
+// ----- a host's Network tab, Graph mode
+
+// One short Docker session for the graph: it asks for the containers and the networks, then closes. It is
+// the same kind of session the Docker tab opens (D-70), so the same permission and the same agent checks
+// apply, and it uses the account chosen for this host (D-75): the graph allows nothing that tab does not.
+// It is opened only when Graph is chosen, and ends when the answers are in or the page is left.
+function readDocker(host) {
+  let ws = null;
+  let settle = () => {};
+  const done = new Promise((resolve) => {
+    let finished = false;
+    const timer = setTimeout(() => settle({ error: 'Docker did not answer in time.' }), 15000);
+    settle = (result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (ws) {
+        ws.onclose = null;
+        ws.close(1000);
+      }
+      resolve(result);
+    };
+    (async () => {
+      const who = chosenAccount(host);
+      const made = await api('POST', '/api/hosts/' + host.id + '/sessions', { kind: 'docker', params: who ? { run_as: who } : {} });
+      if (finished) return;
+      if (!made.ok) {
+        settle({ error: errorText(made) });
+        return;
+      }
+      const ops = ['containers', 'networks'];
+      const got = {};
+      ws = openSocket(made.data.id);
+      ws.onopen = () => ops.forEach((op, i) => ws.send(JSON.stringify({ id: i + 1, op })));
+      ws.onmessage = (event) => {
+        if (typeof event.data !== 'string') return;
+        let reply;
+        try { reply = JSON.parse(event.data); } catch (err) { return; }
+        const op = ops[reply.id - 1];
+        if (!op) return;
+        if (!reply.ok) {
+          settle({ error: reply.error || 'Docker refused the request.' });
+          return;
+        }
+        got[op] = reply[op] || [];
+        if (got.containers && got.networks) settle({ containers: got.containers, networks: got.networks });
+      };
+      ws.onclose = () => settle({ error: 'The Docker session closed before it answered.' });
+    })();
+  });
+  return { done, cancel: () => settle({ error: 'cancelled' }) };
+}
+
+// The List · Graph switch of the Network tab. Each is a page of its own (the address says which), so the
+// back button works and a link to the graph can be shared; the Docker session is only opened by Graph.
+function networkViewSwitch(host, view) {
+  const choice = (id, label, href) => {
+    const b = button(label, 'btn btn-small', () => { location.hash = href; });
+    b.setAttribute('aria-pressed', id === view ? 'true' : 'false');
+    return b;
+  };
+  return h('span', { class: 'graph-switch' },
+    choice('list', 'List', networkHref(host.id)),
+    choice('graph', 'Graph', networkHref(host.id) + '?view=graph'));
+}
+
+// Everything the host graph draws, as Cytoscape elements, and the words for what it could not draw.
+// Pure: it reads what the page fetched and builds nothing on the page.
+//   docker   { containers, networks } or null     watched  [unit, …] or null
+//   tunnels  the tunnels the server listed        hosts    the hosts this person may see
+//   alerts   the open alerts, or null
+function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
+  const els = [];
+  const node = (id, label, classes, tip, extra = {}) => els.push({ group: 'nodes', data: { id, label, tip, ...extra }, classes });
+  const edge = (id, source, target, classes = '') => els.push({ group: 'edges', data: { id, source, target }, classes });
+
+  const dockerTip = docker ? count(docker.containers.length, 'container', 'containers') : '';
+  const centre = hostTip(host);
+  if (dockerTip) centre.rows.push(['Docker', dockerTip]);
+  node('host', host.name, 'host ' + (host.online ? 'online' : 'offline'), centre);
+
+  const publishedKeys = new Set(); // proto:port of what Docker publishes, to not list its proxy twice
+  if (docker) {
+    const exists = new Set(docker.containers.map((c) => c.name));
+    const netsOf = new Map(); // container -> its networks
+    for (const net of docker.networks) {
+      // `none` is no network at all, and `host` is the host itself (below): neither is a hub to draw.
+      if (net.name === 'none' || net.name === 'host') continue;
+      for (const m of net.containers || []) {
+        if (!exists.has(m.name)) continue;
+        if (!netsOf.has(m.name)) netsOf.set(m.name, []);
+        netsOf.get(m.name).push(net);
+      }
+    }
+    for (const project of new Set(docker.containers.map((c) => c.project).filter(Boolean))) {
+      node('p:' + project, project, 'project', {
+        title: 'Compose project ' + project,
+        rows: [['Containers', String(docker.containers.filter((c) => c.project === project).length)]],
+      });
+    }
+    for (const c of docker.containers) {
+      const ports = mergePublished(c.ports);
+      const nets = netsOf.get(c.name) || [];
+      const running = c.state === 'running';
+      node('c:' + c.name, c.name, 'container' + (running ? '' : ' stopped'), {
+        title: c.name,
+        rows: [
+          ['Image', c.image],
+          ['State', c.status || c.state],
+          ['Project', c.project],
+          ['Networks', c.network_mode === 'host' ? 'host' : nets.map((n) => n.name).join(', ')],
+          ['Published', ports.map((p) => p.pub + ' → ' + p.priv + '/' + p.proto + ' ' + p.reach).join(', ')],
+        ],
+      }, c.project ? { parent: 'p:' + c.project } : {});
+      for (const net of nets) edge('cn:' + c.name + ':' + net.name, 'c:' + c.name, 'n:' + net.name);
+      // Host networking: no network of its own, so the container is joined to the host itself.
+      if (c.network_mode === 'host') edge('ch:' + c.name, 'c:' + c.name, 'host');
+      for (const p of ports) {
+        publishedKeys.add(p.proto + ':' + p.pub);
+        const id = 'pt:' + c.name + ':' + p.pub + '/' + p.proto;
+        node(id, ':' + p.pub, 'port ' + (p.kind === 'network' ? 'exposed' : p.kind === 'host' ? 'hostonly' : ''), {
+          title: 'Port ' + p.pub + '/' + p.proto + ' → ' + c.name,
+          rows: [['Reach', p.reach], ['Addresses', p.addrs.join(', ')], ['Container port', p.priv]],
+        });
+        edge('pe:' + id, id, 'c:' + c.name, 'directed');
+      }
+    }
+    for (const net of docker.networks) {
+      if (!(net.containers || []).some((m) => netsOf.has(m.name) && netsOf.get(m.name).includes(net))) continue; // nobody on it: no line to draw
+      node('n:' + net.name, net.name + (net.internal ? ' (internal)' : ''), 'network' + (net.internal ? ' internal' : ''), {
+        title: 'Network ' + net.name,
+        rows: [
+          ['Driver', net.driver],
+          ['Subnet', net.subnet],
+          ['Internal', net.internal ? 'yes: no internet access, not reachable from outside' : ''],
+          ['Project', net.project],
+          ['Containers', String((net.containers || []).length)],
+        ],
+      });
+    }
+  }
+
+  // The ports the host itself reports as open to the network (from the last heartbeat), that no container
+  // publishes: those are the host's own services. One node per port, whatever address families it uses.
+  const seen = new Set();
+  for (const l of host.listeners || []) {
+    const key = l.proto + ':' + l.port;
+    if (l.reach !== 'network' || l.tunnel || publishedKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    node('lp:' + key, ':' + l.port, 'port exposed', {
+      title: 'Port ' + l.port + '/' + l.proto + ' on the host',
+      rows: [['Reach', 'Network'], ['Process', l.name], ['Address', l.addr]],
+    });
+    edge('le:' + key, 'lp:' + key, 'host', 'directed');
+  }
+
+  const down = new Set((alerts || []).filter((a) => a.host === host.id && a.rule === 'service_down').map((a) => a.subject));
+  for (const unit of watched || []) {
+    node('s:' + unit, unit, 'service' + (down.has(unit) ? ' down' : ''), {
+      title: unit,
+      rows: [['Watched service', down.has(unit) ? 'not active: an alert is open' : 'no open alert']],
+    });
+    edge('se:' + unit, 's:' + unit, 'host');
+  }
+
+  // Tunnels in and out. The other end is a node of its own and opens that host's graph; a tunnel to a
+  // host this person may not see is not drawn at all.
+  const visible = new Map(hosts.map((x) => [x.id, x]));
+  for (const t of tunnels) {
+    if (t.src_host !== host.id && t.dst_host !== host.id) continue;
+    const otherId = t.src_host === host.id ? t.dst_host : t.src_host;
+    const other = visible.get(otherId);
+    if (!other) continue;
+    if (!els.some((e) => e.data.id === 'h:' + otherId)) {
+      node('h:' + otherId, other.name, 'host remote go ' + (other.online ? 'online' : 'offline'), hostTip(other, { tunnels }),
+        { hostId: otherId, canShell: other.can_shell });
+    }
+    const outgoing = t.src_host === host.id;
+    els.push({
+      group: 'edges',
+      data: {
+        id: 't:' + t.id, source: outgoing ? 'host' : 'h:' + otherId, target: outgoing ? 'h:' + otherId : 'host',
+        label: t.src_port + ' → ' + t.dst_port, tip: tunnelTip(t),
+      },
+      classes: 'directed' + (t.status === 'active' ? '' : ' inactive'),
+    });
+  }
+  return els;
+}
+
+function mountHostGraph(first, box, lead) {
+  let host = first;
+  let disposed = false;
+  let graph = null;
+  let reading = null; // the Docker read in flight
+  let drawing = 0;
+  const refresh = iconButton('Refresh', ICON_REFRESH, () => draw(false));
+  const bar = [lead, refresh];
+
+  async function draw(useGiven) {
+    const mine = ++drawing;
+    if (reading) reading.cancel();
+    if (graph) {
+      graph.destroy();
+      graph = null;
+    }
+    box.replaceChildren(h('div', { class: 'graph-bar' }, bar), h('div', { class: 'empty small' }, 'Loading…'));
+
+    // The host again, for the listeners of its latest heartbeat (the page was drawn once, a while ago).
+    const hostRes = useGiven ? { ok: true, data: host } : await api('GET', '/api/hosts/' + host.id);
+    if (disposed || mine !== drawing) return;
+    if (!hostRes.ok) return graphMessage(box, bar, errorText(hostRes));
+    host = hostRes.data;
+
+    // Docker only for a host that has it and that this person may use it on; that read is the only
+    // thing slow here, so the rest is asked at the same time.
+    const dockerState = host.heartbeat && host.heartbeat.docker;
+    reading = host.online && hasDocker(host) && dockerState === 'ok' ? readDocker(host) : null;
+    const [hostsRes, tunnelsRes, alertsRes, watchedRes, cytoscape, docker] = await Promise.all([
+      api('GET', '/api/hosts'),
+      api('GET', '/api/tunnels?host=' + encodeURIComponent(host.id)),
+      api('GET', '/api/alerts'),
+      api('GET', '/api/hosts/' + host.id + '/watched'),
+      loadCytoscape().catch(() => null),
+      reading ? reading.done : null,
+    ]);
+    if (disposed || mine !== drawing) return;
+    reading = null;
+    if (!cytoscape) return graphMessage(box, bar, GRAPH_MISSING);
+
+    // What could not be drawn, said in words: a graph that silently left out Docker would read as "no containers".
+    const missing = [];
+    if (!host.online) {
+      missing.push('The host is offline: its listening ports and Docker are not known now, so only what the server remembers is drawn (Watched services and tunnels).');
+    } else {
+      if (!versionAtLeast(host.version, TUNNEL_AGENT_FROM)) {
+        missing.push('This agent is older than ' + TUNNEL_AGENT_FROM + ' and does not report its listening ports.');
+      }
+      if (dockerState === 'no_access') {
+        missing.push('Docker is installed here, but the agent may not use it: no containers or Docker networks are drawn (the Docker tab says how to allow it).');
+      } else if (dockerState !== 'ok') {
+        missing.push('No Docker Engine was found on this host: no containers or Docker networks are drawn.');
+      } else if (docker && docker.error) {
+        missing.push('Docker could not be read (' + docker.error + '): no containers or Docker networks are drawn.');
+      }
+    }
+    if (!watchedRes.ok) missing.push('The Watched services could not be read (' + errorText(watchedRes) + ').');
+    if (!tunnelsRes.ok) missing.push('The tunnels could not be read (' + errorText(tunnelsRes) + ').');
+    if (!alertsRes.ok) missing.push('The open alerts could not be read: a Watched service is not marked when it is down.');
+
+    const elements = hostGraphElements(host, {
+      docker: docker && !docker.error ? docker : null,
+      watched: watchedRes.ok ? watchedRes.data.units || [] : null,
+      tunnels: tunnelsRes.ok ? tunnelsRes.data.tunnels || [] : [],
+      hosts: hostsRes.ok ? hostsRes.data : [],
+      alerts: alertsRes.ok ? alertsRes.data : null,
+    });
+    graph = createGraph(cytoscape, box, {
+      lead: bar,
+      elements,
+      onTap: (node) => {
+        if (node && node.hasClass('remote')) { // the other end of a tunnel: its own graph
+          const id = node.data('hostId');
+          location.hash = node.data('canShell') ? networkHref(id) + '?view=graph' : hostLink(id);
+          return;
+        }
+        graph.focus(node);
+      },
+      // The Docker tab opens that container's page (the link carries the name, the tab reads it).
+      onDoubleTap: (node) => {
+        if (node.hasClass('container')) location.hash = dockerHref(host.id) + '?container=' + encodeURIComponent(node.data('label'));
+      },
+    });
+    if (missing.length > 0) box.append(h('div', { class: 'notice graph-notes' }, missing.map((text) => h('div', {}, text))));
+    box.append(h('p', { class: 'sub graph-notes' },
+      'Click a node to light up what it touches; double click a container to open it in the Docker tab. ' +
+      'Orange rim: a port open to the network; green: open to this host only. Dashed: an internal network, or a tunnel that is not active. ' +
+      'Containers of one Compose project sit in one box. The picture is a snapshot: use Refresh.'));
+  }
+
+  draw(true);
+  pageSession = {
+    dispose() {
+      disposed = true;
+      if (reading) reading.cancel();
+      if (graph) graph.destroy();
+    },
+  };
+}
+
 
 // ------------------------------------------------------------- Users page
 
@@ -6678,7 +7057,11 @@ function renderNav() {
 
   // Overview is the first page (M15, D-81); the Hosts list is the second.
   // Tunnels is for everyone: a person without a shell anywhere simply sees an empty list.
-  const items = [link('#/', 'Overview', ICON_OVERVIEW), link('#/hosts', 'Hosts', ICON_HOSTS), link('#/tunnels', 'Tunnels', ICON_TUNNEL)];
+  // Network is for everyone too: the hosts and tunnels it draws are the ones the person may already see (D-100).
+  const items = [
+    link('#/', 'Overview', ICON_OVERVIEW), link('#/hosts', 'Hosts', ICON_HOSTS),
+    link('#/network', 'Network', ICON_NETWORK), link('#/tunnels', 'Tunnels', ICON_TUNNEL),
+  ];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
   // The other dashboards, as an admin set them in Settings (D-90): other apps, so a new tab.
@@ -6802,12 +7185,15 @@ const routes = [
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/terminal$/, url: (m) => '/api/hosts/' + m[1], render: renderTerminalPage, nav: '#/hosts', title: 'Terminal', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/files$/, url: (m) => '/api/hosts/' + m[1], render: renderFilesPage, nav: '#/hosts', title: 'Files', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/screen$/, url: (m) => '/api/hosts/' + m[1], render: renderScreenPage, nav: '#/hosts', title: 'Screen', static: true },
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/hosts', title: 'Docker', static: true },
+  // ?container=<name> opens that container's page once the list is loaded (the host graph's double click).
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/docker(\?container=[A-Za-z0-9_.%-]+)?$/, url: (m) => '/api/hosts/' + m[1], render: renderDockerPage, nav: '#/hosts', title: 'Docker', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/services$/, url: (m) => '/api/hosts/' + m[1], render: renderServicesPage, nav: '#/hosts', title: 'Services', static: true },
   // static: they poll for themselves (every 5 s), so a dialog or a button is not redrawn under the hand.
-  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/hosts', title: 'Network', static: true },
+  { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network(\?view=graph)?$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/hosts', title: 'Network', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/hosts', title: 'Tunnels', static: true },
   { pattern: /^#\/tunnels$/, url: () => '/api/tunnels', render: renderTunnelsPage, nav: '#/tunnels', title: 'Tunnels', static: true },
+  // static: a graph is laid out once per visit and has a Refresh button, so no poll can shuffle it (D-100).
+  { pattern: /^#\/network$/, url: () => '/api/hosts', render: renderNetworkMap, nav: '#/network', title: 'Network', static: true },
   { pattern: /^#\/users$/, url: () => '/api/users', render: renderUsers, nav: '#/users', title: 'Users' },
   // static: it holds forms, which the 2-second poll must not redraw while someone types.
   { pattern: /^#\/profile$/, url: () => '/api/me', render: renderProfile, nav: '', title: 'Profile', static: true },

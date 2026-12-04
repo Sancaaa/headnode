@@ -17,10 +17,11 @@ sudo sh start.sh
 
 1. installs Go if the machine has none (it only needs a small starter Go: the project's own exact version is then downloaded by Go itself),
 2. downloads the noVNC screen viewer (a pinned release from noVNC's GitHub, into `web/vendor/novnc/`, which git ignores; D-52) if it is not there yet,
-3. builds the server and the agent programs (Linux amd64 and arm64),
-4. puts them in `/opt/headnode/` (owned by root, readable by everyone),
-5. creates a system user `headnode` and the private data folder `/var/lib/headnode` (mode `0700`),
-6. installs and starts the `headnode` service.
+3. downloads Cytoscape.js, the library of the Network graphs (one pinned release from its GitHub tag, into `web/vendor/cytoscape/`, which git ignores; D-101), and checks the file against the SHA-256 written in `start.sh`: if it does not match, nothing is installed and the script stops,
+4. builds the server and the agent programs (Linux amd64 and arm64),
+5. puts them in `/opt/headnode/` (owned by root, readable by everyone),
+6. creates a system user `headnode` and the private data folder `/var/lib/headnode` (mode `0700`),
+7. installs and starts the `headnode` service.
 
 When it ends it says "headnode is running on 127.0.0.1:8080". The server listens on that local address only, so nothing from outside can reach it yet.
 

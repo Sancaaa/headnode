@@ -13,6 +13,9 @@
 # web/vendor/README.md has the command for a local copy
 /web/vendor/novnc/
 
+# the graph library: the same, fetched by start.sh and checked against a SHA-256 (D-101)
+/web/vendor/cytoscape/
+
 # agent config written by enroll (contains the secret)
 agent.json
 

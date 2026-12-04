@@ -117,6 +117,40 @@ ensure_novnc() {
     rm -rf "$tmp"
 }
 
+# ----------------------------------------------------------- Cytoscape.js
+
+# The graph library of the Network pages (D-100, D-101). Fetched the same way as noVNC and
+# kept out of git. Unlike noVNC it is one file, so it can be checked against a hash written
+# here: a tag on GitHub can be moved, a SHA-256 cannot. When CYTOSCAPE_VERSION changes, the
+# two hashes change with it (curl the files from that tag and run sha256sum on them).
+CYTOSCAPE_VERSION=3.34.5
+CYTOSCAPE_JS_SHA256=e73eaa8c6206e95578604f4799454e66a09bf98bf318a09be4e68b7e225561af
+CYTOSCAPE_LICENSE_SHA256=eb319c6e6f233607f71e8e2f450391751883cfc0eeb3ca7ef574c13d1d9c2203
+CYTOSCAPE_DIR=web/vendor/cytoscape
+
+ensure_cytoscape() {
+    if [ -f "$CYTOSCAPE_DIR/cytoscape.min.js" ] && [ "$(cat "$CYTOSCAPE_DIR/VERSION" 2>/dev/null)" = "$CYTOSCAPE_VERSION" ]; then
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || die "curl is needed to download Cytoscape.js: apt-get install -y curl"
+    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is needed to check Cytoscape.js: apt-get install -y coreutils"
+    say "Downloading Cytoscape.js $CYTOSCAPE_VERSION from GitHub..."
+    tmp=$(mktemp -d) || die "cannot make a temporary folder"
+    # The minified file and the license, as they are at the release tag. Nothing is unpacked or run.
+    base="https://raw.githubusercontent.com/cytoscape/cytoscape.js/v$CYTOSCAPE_VERSION"
+    curl -fsSL "$base/dist/cytoscape.min.js" -o "$tmp/cytoscape.min.js" || { rm -rf "$tmp"; die "could not download Cytoscape.js"; }
+    curl -fsSL "$base/LICENSE" -o "$tmp/LICENSE" || { rm -rf "$tmp"; die "could not download the Cytoscape.js license"; }
+    [ "$(sha256sum "$tmp/cytoscape.min.js" | cut -d' ' -f1)" = "$CYTOSCAPE_JS_SHA256" ] \
+        || { rm -rf "$tmp"; die "Cytoscape.js does not match the SHA-256 in start.sh: not installing it"; }
+    [ "$(sha256sum "$tmp/LICENSE" | cut -d' ' -f1)" = "$CYTOSCAPE_LICENSE_SHA256" ] \
+        || { rm -rf "$tmp"; die "the Cytoscape.js license does not match the SHA-256 in start.sh: not installing it"; }
+    rm -rf "$CYTOSCAPE_DIR"
+    mkdir -p "$CYTOSCAPE_DIR" || { rm -rf "$tmp"; die "cannot create $CYTOSCAPE_DIR"; }
+    cp "$tmp/cytoscape.min.js" "$tmp/LICENSE" "$CYTOSCAPE_DIR/" || { rm -rf "$tmp"; die "could not copy Cytoscape.js into place"; }
+    printf '%s\n' "$CYTOSCAPE_VERSION" > "$CYTOSCAPE_DIR/VERSION"
+    rm -rf "$tmp"
+}
+
 # ----------------------------------------------------------- install
 
 install_all() {
@@ -124,6 +158,7 @@ install_all() {
     command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || die "systemd was not found: this script installs a systemd service"
     ensure_go
     ensure_novnc
+    ensure_cytoscape
 
     # No C compiler needed: the database driver is pure Go.
     CGO_ENABLED=0
