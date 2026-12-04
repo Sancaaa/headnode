@@ -676,3 +676,7 @@ tr.quiet td.col-act { opacity: 1; }
   h1 { font-size: 24px; }
   .facts, .usage { grid-template-columns: 120px 1fr; }
 }
+
+.hosts-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 12px; }
+.hosts-search { width: 240px; flex: 0 1 240px; }
+.empty-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }

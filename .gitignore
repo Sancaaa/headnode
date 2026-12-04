@@ -29,4 +29,7 @@ Thumbs.db
 .idea/
 
 # other dashboard
-otherDashboard/
+/otherDashboard/*
+!/otherDashboard/logo/
+!/otherDashboard/kit/
+!/otherDashboard/decisions.md

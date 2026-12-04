@@ -142,6 +142,7 @@ settings       key, value                                    -- admin settings: 
 telegram_links user_id, chat_id, linked_at                   -- one chat per user, one user per chat
 telegram_codes code_hash, user_id, expires_at                -- one-time link code, stored hashed, valid 10 minutes
 watched_services agent_id, unit                              -- the Watched list of the Services tab (M16, D-92); goes with the host
+port_labels    agent_id, proto, port, label, updated_at, updated_by -- admin-written port names (M18, D-103); goes with the host
 ```
 
 **Online** status is not stored in the database. It exists only in memory: "is there an open control connection?". `last_seen_at` is written on heartbeat so the dashboard can show "last online 3 hours ago".
@@ -206,6 +207,7 @@ server/                     one package, split by FILE:
   db.go, schema.sql         SQLite access
   enroll.go                 enroll tokens, agent enrollment
   hosts.go                  host list / detail API
+  port_labels.go            admin-written port labels per host (M18 Part 6, D-103)
   tunnels.go, tunnels_api.go  tunnels between hosts: bringing them up, the API (M14)
   alerts.go, alerts_api.go  the alert rules and their 30-second look; the alerts, ack, mute and settings API (M15)
   telegram.go, telegram_api.go  the bot (polling, a send queue), the token file; linking a user, test, public address (M15)

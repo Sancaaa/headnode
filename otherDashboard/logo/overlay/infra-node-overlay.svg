@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>infra-node overlay</title>
+  <!-- Overlay ("timpa") layer aligned 1:1 with headnode-mark.svg (64x64): colored spoke + special node at bottom-right (52.78, 44). -->
+  <style>
+    .a-s { stroke: #7c4dd8; }
+    .a-f { fill: #7c4dd8; }
+    .on-s { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .a-s { stroke: #a98bf5; }
+      .a-f { fill: #a98bf5; }
+      .on-s { stroke: #14121a; }
+    }
+  </style>
+  <line x1="32" y1="32" x2="52.78" y2="44" class="a-s" stroke="#7c4dd8" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="52.78" cy="44" r="9.5" class="a-f" fill="#7c4dd8"/>
+  <g class="on-s" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+     transform="translate(46.53 37.75) scale(0.5208)">
+    <path d="M12 3 3 8l9 5 9-5-9-5z"/>
+    <path d="M3 12.5l9 5 9-5"/>
+    <path d="M3 17l9 5 9-5"/>
+  </g>
+</svg>

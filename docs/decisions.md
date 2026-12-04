@@ -745,3 +745,12 @@ Format: `D-xx — title` · status · date
 - **Rejected:** keeping a separate `#/network` sidebar page alongside `#/tunnels`; inline `<input>` inside the polling Tunnels table (the 5-second redraw would drop focus and unsaved text, whereas the existing modal dialog stays outside `#view`).
 - **Consequence:** `#/network` is removed from the sidebar and router; all other graph behavior, permissions, and API endpoints remain unchanged.
 
+### D-105 — Hosts page accepts `#/hosts?q=` with a live filter and empty state, and `Add to infra-node` normalizes host names to lowercase · accepted · 2026-12-04 · asked for by the owner · refines D-81 and D-89
+- **What:**
+  - The `#/hosts` route now matches `#/hosts?q=<query>` as well, prefilling a case-insensitive filter bar above the Hosts table (matching host name, hostname, group, and IPs) synced with `history.replaceState`. Polling skips redrawing while the filter box has focus so typing is never interrupted.
+  - When a filter matches no host (such as an **Open in headnode ↗** link for a host not yet enrolled in headnode), an empty state shows **Show all hosts** and, for administrators, **Add host** (non-admins also see a note that ungrouped hosts are admin-only).
+  - **Add to infra-node ↗** (`tunnelActions`) normalizes `t.dst_name` to lowercase (`trim().toLowerCase()`) to match `infra-node`'s lowercase host-name rule; the link stays visible on all changeable tunnels as decided in D-89.
+- **Why:** `infra-node`'s **Open in headnode ↗** sends `#/hosts?q=<host name>` (OD-23 / OD-41), which previously fell through headnode's strict `/^#\/hosts$/` route to Overview.
+- **Rejected:** Adding an API endpoint to search hosts on the server (`/api/hosts` already returns every host the user may see). Hiding **Add to infra-node ↗** behind a note check (owner chose to keep it on all changeable tunnels).
+- **Consequence:** Everything stays in `web/app.js` and `web/style.css`; no server or protocol change.
+

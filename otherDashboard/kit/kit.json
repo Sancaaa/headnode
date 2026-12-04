@@ -1,0 +1,76 @@
+{
+  "tools": {
+    "infra-node": { "dir": "../infra-node", "module": "infra-node" },
+    "factory-node": { "dir": "../factory-node", "module": "factory-node" },
+    "orchestra-node": { "dir": "../orchestra-node", "module": "k3s-manager" }
+  },
+  "files": [
+    { "kit": "_shared/web/sadaharu.jpg", "to": "web/static/sadaharu.jpg" },
+    { "kit": "_shared/go/store/users.go", "to": "internal/store/users.go" },
+    { "kit": "_shared/go/store/sessions.go", "to": "internal/store/sessions.go" },
+    { "kit": "_shared/go/store/totp.go", "to": "internal/store/totp.go" },
+    { "kit": "_shared/go/store/history.go", "to": "internal/store/history.go" },
+    { "kit": "_shared/go/store/users_test.go", "to": "internal/store/users_test.go" },
+    { "kit": "_shared/go/store/totp_test.go", "to": "internal/store/totp_test.go" },
+    { "kit": "_shared/go/web/answers.go", "to": "internal/web/answers.go" },
+    { "kit": "_shared/go/web/auth.go", "to": "internal/web/auth.go" },
+    { "kit": "_shared/go/web/history.go", "to": "internal/web/history.go" },
+    { "kit": "_shared/go/web/links.go", "to": "internal/web/links.go" },
+    { "kit": "_shared/go/web/profile.go", "to": "internal/web/profile.go" },
+    { "kit": "_shared/go/web/ratelimit.go", "to": "internal/web/ratelimit.go" },
+    { "kit": "_shared/go/web/security.go", "to": "internal/web/security.go" },
+    { "kit": "_shared/go/web/users.go", "to": "internal/web/users.go" },
+    { "kit": "_shared/go/web/totp_test.go", "to": "internal/web/totp_test.go" },
+    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/infra-manager/listen.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/infra-manager/password.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/infra-manager/password_unix.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/infra-manager/password_windows.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/factory-node/listen.go", "tools": ["factory-node"] },
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/factory-node/password.go", "tools": ["factory-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/factory-node/password_unix.go", "tools": ["factory-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/factory-node/password_windows.go", "tools": ["factory-node"] },
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/server/password.go", "tools": ["orchestra-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/server/password_unix.go", "tools": ["orchestra-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/server/password_windows.go", "tools": ["orchestra-node"] }
+  ],
+  "regions": [
+    {
+      "kit": "_shared/web/kit.js",
+      "to": "web/static/app.js",
+      "names": [
+        "dom",
+        "icons",
+        "links",
+        "copy",
+        "menu",
+        "user",
+        "api",
+        "login",
+        "account"
+      ]
+    },
+    {
+      "kit": "_shared/web/kit.js",
+      "to": "web/static/app.js",
+      "names": [
+        "server-line",
+        "dialog"
+      ],
+      "tools": [
+        "infra-node",
+        "factory-node"
+      ]
+    },
+    {
+      "kit": "_shared/web/kit.css",
+      "to": "web/static/style.css",
+      "names": [
+        "tokens",
+        "base",
+        "small",
+        "account"
+      ]
+    }
+  ],
+  "headnode": { "css": "../../web/style.css", "kit": "_shared/web/kit.css", "region": "tokens" }
+}

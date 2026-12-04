@@ -621,26 +621,85 @@ async function connectTelegramDialog(onDone) {
 
 // ------------------------------------------------------------- Hosts page
 
+function hostsQueryFromHash() {
+  const qAt = location.hash.indexOf('?');
+  return qAt >= 0 ? (new URLSearchParams(location.hash.slice(qAt + 1)).get('q') || '') : '';
+}
+
+function filterHeadnodeHosts(hosts, query) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return hosts;
+  return hosts.filter((host) =>
+    host.name.toLowerCase().includes(needle) ||
+    (host.hostname || '').toLowerCase().includes(needle) ||
+    (host.group_name || '').toLowerCase().includes(needle) ||
+    (host.ips || []).some((ip) => ip.toLowerCase().includes(needle)));
+}
+
 function renderHosts(hosts) {
   const addHost = isAdmin() ? button('Add host', 'btn btn-primary', addHostDialog) : null;
   // Counted here from the list the page already has, so there is no extra request.
   const online = hosts.filter((host) => host.online).length;
   const outdated = hosts.filter((host) => host.update_available).length; // M10, D-66
-  const page = [
+  let query = hostsQueryFromHash();
+  const searchInput = h('input', {
+    id: 'hosts-search', class: 'input input-small hosts-search', type: 'search',
+    value: query, placeholder: 'Filter hosts…', 'aria-label': 'Filter hosts',
+    autocomplete: 'off', spellcheck: 'false',
+  });
+  const filterStatus = h('span', { class: 'sub' });
+  const clearBtn = button('Clear', 'link-button', () => {
+    searchInput.value = '';
+    applyFilter('');
+    searchInput.focus();
+  });
+  const filterBar = h('div', { class: 'hosts-filters' }, searchInput, filterStatus, clearBtn);
+  const tableWrap = h('div');
+
+  function applyFilter(raw, syncHash = true) {
+    query = raw;
+    const trimmed = raw.trim();
+    if (syncHash) {
+      history.replaceState(null, '', trimmed ? '#/hosts?q=' + encodeURIComponent(trimmed) : '#/hosts');
+    }
+    const filtered = filterHeadnodeHosts(hosts, trimmed);
+    filterBar.hidden = hosts.length === 0 && !trimmed;
+    clearBtn.hidden = !trimmed;
+    filterStatus.textContent = trimmed ? filtered.length + ' of ' + hosts.length + ' hosts' : '';
+
+    if (hosts.length === 0 && !trimmed) {
+      tableWrap.replaceChildren(h('div', { class: 'empty' }, isAdmin()
+        ? 'No hosts yet. Use "Add host" to get the command that connects one.'
+        : 'No hosts to show. Ask an administrator to add you to a group.'));
+      return;
+    }
+    if (filtered.length === 0) {
+      tableWrap.replaceChildren(h('div', { class: 'empty' },
+        h('div', { class: 'name' }, 'No host matches "' + trimmed + '"'),
+        h('div', {}, isAdmin()
+          ? 'No host with that name is enrolled in headnode yet.'
+          : 'No matching host was found (hosts without a group are visible to administrators only).'),
+        h('div', { class: 'empty-actions' },
+          button('Show all hosts', 'btn', () => {
+            searchInput.value = '';
+            applyFilter('');
+          }),
+          isAdmin() ? button('Add host', 'btn btn-primary', addHostDialog) : null)));
+      return;
+    }
+    tableWrap.replaceChildren(hostsTable(filtered));
+  }
+
+  searchInput.addEventListener('input', () => applyFilter(searchInput.value, true));
+  applyFilter(query, false);
+
+  return [
     pageHead('Hosts', 'Manage the machines connected to headnode.', addHost),
     h('div', { class: 'pill' }, count(hosts.length, 'host', 'hosts') + ' · ' + online + ' online' +
       (outdated > 0 ? ' · ' + outdated + ' outdated' : '')),
+    filterBar,
+    tableWrap,
   ];
-
-  if (hosts.length === 0) {
-    page.push(h('div', { class: 'empty' }, isAdmin()
-      ? 'No hosts yet. Use "Add host" to get the command that connects one.'
-      : 'No hosts to show. Ask an administrator to add you to a group.'));
-    return page;
-  }
-
-  page.push(hostsTable(hosts));
-  return page;
 }
 
 // The table of hosts, used by the Hosts page and by a group's page.
@@ -4977,8 +5036,8 @@ function tunnelActions(t, reload) {
     }));
   }
   // Opens infra-node's "add a host" form already filled in: the machine's name, this server's loopback and
-  // the port the tunnel listens on (deploy.md). It sends nothing: the person looks at it and presses Save there.
-  const add = infraLink('/#/hosts/add?name=' + encodeURIComponent(t.dst_name) +
+  // the port the tunnel listens on (deploy.md). Names in infra-node are lowercase, so normalize here too.
+  const add = infraLink('/#/hosts/add?name=' + encodeURIComponent(String(t.dst_name || '').trim().toLowerCase()) +
     '&address=127.0.0.1&port=' + encodeURIComponent(t.src_port));
   if (add) {
     actions.push(h('a', { class: 'link-button', href: add, target: '_blank', rel: 'noopener noreferrer' }, 'Add to infra-node ↗'));
@@ -7444,7 +7503,7 @@ const routes = [
   // The Overview is the page after login (M15, D-81) and what an unknown address shows. static: it asks for its
   // own data every 5 seconds (see mountOverview), so a dialog or a button is not redrawn under the hand.
   { pattern: /^#\/overview$/, url: () => '/api/alerts', render: renderOverview, nav: '#/', title: 'Overview', static: true },
-  { pattern: /^#\/hosts$/, url: () => '/api/hosts', render: renderHosts, nav: '#/hosts', title: 'Hosts' },
+  { pattern: /^#\/hosts(?:\?.*)?$/, url: () => '/api/hosts', render: renderHosts, nav: '#/hosts', title: 'Hosts' },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)$/, url: (m) => '/api/hosts/' + m[1], render: renderHost, nav: '#/hosts', title: 'Host' },
   // static: drawn once per visit, never by the 2-second poll (see refresh).
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/terminal$/, url: (m) => '/api/hosts/' + m[1], render: renderTerminalPage, nav: '#/hosts', title: 'Terminal', static: true },
@@ -7539,6 +7598,8 @@ async function refresh() {
 
   if (myRoute !== routeId) return;
   if (key === 'login') renderSidebar(); // hides the sidebar
+  // Do not replace the DOM while typing in the Hosts filter box; the next poll catches up.
+  if (document.activeElement && document.activeElement.id === 'hosts-search') return;
 
   if (key === lastKey) return;
   lastKey = key;

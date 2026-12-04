@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Node family · approved logo documentation</title>
+<style>
+:root{
+  --page:#f7f5f4;--card:#ffffff;--line:#eeebea;--line-2:#dad6d5;--text:#232222;--muted:#706e6d;--blue:#4b70cc;
+  --font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+  --mono:SFMono-Regular,Consolas,"Liberation Mono",Menlo,monospace;
+}
+@media(prefers-color-scheme:dark){
+  :root{--page:#181717;--card:#1f1e1e;--line:#2e2d2d;--line-2:#444342;--text:#f7f5f4;--muted:#afacab;--blue:#6c94ec}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:14px/1.5 var(--font);letter-spacing:-.015em;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1160px;margin:0 auto;padding:36px 24px 80px}
+code{font-family:var(--mono);font-size:12px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;letter-spacing:-.03em}
+.lead{color:var(--muted);max-width:780px;margin:0 0 28px}
+h2{font-size:18px;margin:48px 0 4px;display:flex;gap:10px;align-items:baseline;letter-spacing:-.02em}
+h2 .no{font-family:var(--mono);font-size:12px;color:var(--blue);font-weight:600}
+.desc{color:var(--muted);margin:0 0 16px;max-width:820px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tile{padding:18px 20px 14px;background:#ffffff;color:#232222}
+.tile.dark{background:#1f1e1e;color:#f7f5f4}
+.tile .sub{color:#706e6d}
+.tile.dark .sub{color:#afacab}
+.tile + .tile{border-top:1px solid var(--line)}
+.row{display:flex;gap:16px;align-items:center}
+.nm{font-size:20px;font-weight:600;letter-spacing:-.03em;line-height:1.15}
+.sub{font-size:12px;margin-top:2px}
+.sizes{display:flex;gap:16px;align-items:flex-end;margin-top:14px;padding-top:12px;border-top:1px solid #eeebea}
+.tile.dark .sizes{border-top-color:#2e2d2d}
+.sizes span{display:flex;flex-direction:column;align-items:center;gap:4px}
+.sizes i{font:10px var(--mono);color:#706e6d;font-style:normal}
+.tile.dark .sizes i{color:#afacab}
+.tag{display:inline-block;font:11px var(--mono);color:var(--muted);margin-top:10px}
+
+/* anatomy stack */
+.anat{display:flex;align-items:center;gap:6px;padding:16px 16px;flex-wrap:nowrap;justify-content:space-between}
+.box{width:62px;height:62px;flex:none;border:1px dashed var(--line-2);border-radius:8px;display:grid;place-items:center;position:relative;background:var(--page)}
+.box img{width:48px;height:48px;display:block}
+.box.sole img{width:34px;height:34px}
+.box.stack img{position:absolute;inset:7px;width:48px;height:48px}
+.op{color:var(--muted);font-weight:600;font-size:12px}
+.meta{padding:12px 20px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+.meta b{color:var(--text)}
+
+/* context */
+.ctx{display:flex;flex-direction:column;min-height:240px}
+.ctx .tab{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:12px;border-bottom:1px solid #eeebea;background:#f7f5f4;color:#232222}
+.ctx.dark .tab{border-bottom-color:#2e2d2d;background:#181717;color:#f7f5f4}
+.ctx .side{padding:14px 12px;flex:1;background:#ffffff;color:#232222}
+.ctx.dark .side{background:#1f1e1e;color:#f7f5f4}
+.ctx .sh{display:flex;align-items:center;gap:10px;padding:2px 8px 14px}
+.ctx .sh b{font-size:16px;letter-spacing:-.03em}
+.ctx .nav{padding:7px 10px;border-radius:6px;color:#706e6d;font-size:13px;border-left:2px solid transparent}
+.ctx.dark .nav{color:#afacab}
+.ctx .nav.on{font-weight:500;color:#232222}
+.ctx.dark .nav.on{color:#f7f5f4}
+.n-infra .nav.on{background:rgba(124,77,216,.12);border-left-color:#7c4dd8}
+.n-orch .nav.on{background:rgba(13,148,136,.12);border-left-color:#0d9488}
+.n-factory .nav.on{background:rgba(232,89,12,.12);border-left-color:#e8590c}
+.ctx.dark.n-infra .nav.on{background:rgba(169,139,245,.16);border-left-color:#a98bf5}
+.ctx.dark.n-orch .nav.on{background:rgba(45,212,191,.16);border-left-color:#2dd4bf}
+.ctx.dark.n-factory .nav.on{background:rgba(255,146,72,.16);border-left-color:#ff9248}
+footer{margin-top:48px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Node family — approved logo system</h1>
+  <p class="lead">Special Node design at <b>bottom-right <code>(52.78, 44)</code></b>, rendered directly from the live <code>.svg</code> files in <code>otherDashboard/logo/</code>. Every SVG has a transparent cutout mask and switches light/dark accents automatically via <code>prefers-color-scheme</code>.</p>
+
+  <h2><span class="no">01</span>Composite marks ("svg timpa" — full logo)</h2>
+  <p class="desc">Files: <code>infra-node-mark.svg</code>, <code>orchestra-node-mark.svg</code>, <code>factory-node-mark.svg</code>. Tested at 72 / 40 / 28 / 20 / 16 px on white and dark surfaces.</p>
+  <div class="grid">
+    <article class="card">
+      <div class="tile"><div class="row"><img src="infra-node-mark.svg" width="72" height="72" alt="infra-node"><div><div class="nm">infra-node</div><div class="sub">Terraform + Ansible · #7c4dd8</div></div></div>
+        <div class="sizes"><span><img src="infra-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="infra-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="infra-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="infra-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+      <div class="tile dark"><div class="row"><img src="infra-node-mark.svg" width="72" height="72" alt="infra-node"><div><div class="nm">infra-node</div><div class="sub">dark surface preview</div></div></div>
+        <div class="sizes"><span><img src="infra-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="infra-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="infra-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="infra-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+    </article>
+
+    <article class="card">
+      <div class="tile"><div class="row"><img src="orchestra-node-mark.svg" width="72" height="72" alt="orchestra-node"><div><div class="nm">orchestra-node</div><div class="sub">k3s · shipping container · #0d9488</div></div></div>
+        <div class="sizes"><span><img src="orchestra-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="orchestra-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="orchestra-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="orchestra-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+      <div class="tile dark"><div class="row"><img src="orchestra-node-mark.svg" width="72" height="72" alt="orchestra-node"><div><div class="nm">orchestra-node</div><div class="sub">dark surface preview</div></div></div>
+        <div class="sizes"><span><img src="orchestra-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="orchestra-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="orchestra-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="orchestra-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+    </article>
+
+    <article class="card">
+      <div class="tile"><div class="row"><img src="factory-node-mark.svg" width="72" height="72" alt="factory-node"><div><div class="nm">factory-node</div><div class="sub">CI/CD · git branch · #e8590c</div></div></div>
+        <div class="sizes"><span><img src="factory-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="factory-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="factory-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="factory-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+      <div class="tile dark"><div class="row"><img src="factory-node-mark.svg" width="72" height="72" alt="factory-node"><div><div class="nm">factory-node</div><div class="sub">dark surface preview</div></div></div>
+        <div class="sizes"><span><img src="factory-node-mark.svg" width="40" height="40" alt=""><i>40</i></span><span><img src="factory-node-mark.svg" width="28" height="28" alt=""><i>28</i></span><span><img src="factory-node-mark.svg" width="20" height="20" alt=""><i>20</i></span><span><img src="factory-node-mark.svg" width="16" height="16" alt=""><i>16</i></span></div></div>
+    </article>
+  </div>
+
+  <h2><span class="no">02</span>Anatomy: Overlay ("timpa") &amp; Standalone ("sole")</h2>
+  <p class="desc">Left to right per card: <code>overlay/*-overlay.svg</code> (64×64 layer), stacked on <code>headnode-mark.svg</code>, final masked <code>*-mark.svg</code>, and <code>sole/*-sole.svg</code> (24×24 standalone badge).</p>
+  <div class="grid">
+    <article class="card">
+      <div class="anat">
+        <div class="box" title="overlay"><img src="overlay/infra-node-overlay.svg" alt="overlay"></div>
+        <span class="op">+</span>
+        <div class="box stack" title="stacked on headnode"><img src="../../docs/logo/headnode-mark.svg" alt="base"><img src="overlay/infra-node-overlay.svg" alt="overlay"></div>
+        <span class="op">→</span>
+        <div class="box" title="masked composite"><img src="infra-node-mark.svg" alt="composite"></div>
+        <span class="op">|</span>
+        <div class="box sole" title="sole special node"><img src="sole/infra-node-sole.svg" alt="sole"></div>
+      </div>
+      <div class="meta"><b>infra-node</b><code>overlay/infra-node-overlay.svg</code><code>sole/infra-node-sole.svg</code></div>
+    </article>
+
+    <article class="card">
+      <div class="anat">
+        <div class="box" title="overlay"><img src="overlay/orchestra-node-overlay.svg" alt="overlay"></div>
+        <span class="op">+</span>
+        <div class="box stack" title="stacked on headnode"><img src="../../docs/logo/headnode-mark.svg" alt="base"><img src="overlay/orchestra-node-overlay.svg" alt="overlay"></div>
+        <span class="op">→</span>
+        <div class="box" title="masked composite"><img src="orchestra-node-mark.svg" alt="composite"></div>
+        <span class="op">|</span>
+        <div class="box sole" title="sole special node"><img src="sole/orchestra-node-sole.svg" alt="sole"></div>
+      </div>
+      <div class="meta"><b>orchestra-node</b><code>overlay/orchestra-node-overlay.svg</code><code>sole/orchestra-node-sole.svg</code></div>
+    </article>
+
+    <article class="card">
+      <div class="anat">
+        <div class="box" title="overlay"><img src="overlay/factory-node-overlay.svg" alt="overlay"></div>
+        <span class="op">+</span>
+        <div class="box stack" title="stacked on headnode"><img src="../../docs/logo/headnode-mark.svg" alt="base"><img src="overlay/factory-node-overlay.svg" alt="overlay"></div>
+        <span class="op">→</span>
+        <div class="box" title="masked composite"><img src="factory-node-mark.svg" alt="composite"></div>
+        <span class="op">|</span>
+        <div class="box sole" title="sole special node"><img src="sole/factory-node-sole.svg" alt="sole"></div>
+      </div>
+      <div class="meta"><b>factory-node</b><code>overlay/factory-node-overlay.svg</code><code>sole/factory-node-sole.svg</code></div>
+    </article>
+  </div>
+
+  <h2><span class="no">03</span>In-dashboard context (light &amp; dark)</h2>
+  <p class="desc">Note: standalone <code>&lt;img&gt;</code> SVGs follow the browser's OS color scheme (<code>prefers-color-scheme</code>); when the OS switches to dark mode, the SVGs automatically shift to their dark-mode palette.</p>
+  <div class="grid">
+    <article class="card ctx n-infra">
+      <div class="tab"><img src="infra-node-mark.svg" width="16" height="16" alt=""><span>infra-node</span></div>
+      <div class="side"><div class="sh"><img src="infra-node-mark.svg" width="28" height="28" alt=""><b>infra-node</b></div>
+        <div class="nav on">Workspaces</div><div class="nav">Plans &amp; applies</div><div class="nav">Inventory</div><div class="nav">Playbooks</div></div>
+    </article>
+    <article class="card ctx n-orch">
+      <div class="tab"><img src="orchestra-node-mark.svg" width="16" height="16" alt=""><span>orchestra-node</span></div>
+      <div class="side"><div class="sh"><img src="orchestra-node-mark.svg" width="28" height="28" alt=""><b>orchestra-node</b></div>
+        <div class="nav on">Clusters</div><div class="nav">Workloads</div><div class="nav">Nodes</div><div class="nav">Helm releases</div></div>
+    </article>
+    <article class="card ctx n-factory">
+      <div class="tab"><img src="factory-node-mark.svg" width="16" height="16" alt=""><span>factory-node</span></div>
+      <div class="side"><div class="sh"><img src="factory-node-mark.svg" width="28" height="28" alt=""><b>factory-node</b></div>
+        <div class="nav on">Pipelines</div><div class="nav">Runs</div><div class="nav">Secrets</div><div class="nav">Repositories</div></div>
+    </article>
+  </div>
+
+  <div class="grid" style="margin-top:16px">
+    <article class="card ctx dark n-infra">
+      <div class="tab"><img src="infra-node-mark.svg" width="16" height="16" alt=""><span>infra-node</span></div>
+      <div class="side"><div class="sh"><img src="infra-node-mark.svg" width="28" height="28" alt=""><b>infra-node</b></div>
+        <div class="nav on">Workspaces</div><div class="nav">Plans &amp; applies</div><div class="nav">Inventory</div><div class="nav">Playbooks</div></div>
+    </article>
+    <article class="card ctx dark n-orch">
+      <div class="tab"><img src="orchestra-node-mark.svg" width="16" height="16" alt=""><span>orchestra-node</span></div>
+      <div class="side"><div class="sh"><img src="orchestra-node-mark.svg" width="28" height="28" alt=""><b>orchestra-node</b></div>
+        <div class="nav on">Clusters</div><div class="nav">Workloads</div><div class="nav">Nodes</div><div class="nav">Helm releases</div></div>
+    </article>
+    <article class="card ctx dark n-factory">
+      <div class="tab"><img src="factory-node-mark.svg" width="16" height="16" alt=""><span>factory-node</span></div>
+      <div class="side"><div class="sh"><img src="factory-node-mark.svg" width="28" height="28" alt=""><b>factory-node</b></div>
+        <div class="nav on">Pipelines</div><div class="nav">Runs</div><div class="nav">Secrets</div><div class="nav">Repositories</div></div>
+    </article>
+  </div>
+
+  <footer>Documented in <code>otherDashboard/logo/README.md</code> and <code>otherDashboard/decisions.md</code> (OD-35).</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>factory-node overlay</title>
+  <!-- Overlay ("timpa") layer aligned 1:1 with headnode-mark.svg (64x64): colored spoke + special node at bottom-right (52.78, 44). -->
+  <style>
+    .a-s { stroke: #e8590c; }
+    .a-f { fill: #e8590c; }
+    .on-s { stroke: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .a-s { stroke: #ff9248; }
+      .a-f { fill: #ff9248; }
+      .on-s { stroke: #14121a; }
+    }
+  </style>
+  <line x1="32" y1="32" x2="52.78" y2="44" class="a-s" stroke="#e8590c" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="52.78" cy="44" r="9.5" class="a-f" fill="#e8590c"/>
+  <g class="on-s" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+     transform="translate(46.53 37.75) scale(0.5208)">
+    <path d="M6 3v12"/>
+    <circle cx="18" cy="6" r="3"/>
+    <circle cx="6" cy="18" r="3"/>
+    <path d="M18 9a9 9 0 0 1-9 9"/>
+  </g>
+</svg>
