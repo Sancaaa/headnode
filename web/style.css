@@ -429,6 +429,11 @@ body.logged-out .main { background: var(--bg-app); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .menu-item:hover { background: var(--bg-active); }
+/* A link in a menu of buttons (Profile above Log out): a button centres its text
+   in the 32px, a link does not, so the link gets it from its line height. And no
+   underline on hover, so it looks like the button next to it. */
+a.menu-item { line-height: 32px; }
+a.menu-item:hover { text-decoration: none; }
 .menu-note { padding: 8px 12px; }
 
 /* A button that is only a picture (design.md §5) */

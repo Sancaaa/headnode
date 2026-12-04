@@ -726,3 +726,13 @@ Format: `D-xx — title` · status · date
 - **Rejected:** a CDN (D-101). A second endpoint that returns the whole host graph (a second place that must agree with `can()`). A persistent Docker session for the graph (an open Docker socket for a picture).
 - **Consequence:** an agent older than 0.14.0 gives no listeners, one older than 0.16.1 gives no `internal` or `state`, and one older than 0.16.2 gives no `network_mode`: the graph draws what it has and says what is missing.
 
+### D-103 — What a port is for: the process when readable, a hint for well-known ports, and a label an admin writes; host-only ports in the graph · accepted · 2026-12-04 · asked for by the owner · M18 Part 6 · refines D-85 and D-100
+- **What:**
+  - A port is described from three sources, each shown for what it is: the **process name** when the agent can read it (its own account's processes), a **hint** from a fixed table of well-known ports ("usually Kubernetes API"), and a **label** an admin gives that host's port (`8085 → orchestra-node`).
+  - Labels live on the server: table `port_labels` (host, protocol, port, label ≤ 40 characters), `PUT` and `DELETE /api/hosts/{id}/port-labels/{proto}/{port}`, admin only, audited, sent with the host's listeners. A label outlives the port closing; it goes with the host.
+  - The host graph draws loopback listeners too, dimmed, behind a **Host only** toggle. Apps behind a reverse proxy (the node family behind Caddy) listen there, and leaving them out made the graph look empty.
+  - Hover cards list, per node type, the fields set out in M18 Part 6.
+- **Why:** an agent that is not root (D-48) cannot tie a socket to a process of another account (`/proc/<pid>/fd` is closed to it), so it cannot know that 8085 is `orchestra-node`. The person who deployed it does, once; a label records that knowledge where everyone sees it. Hints cost a table and help with the common ports, and saying "usually" keeps them honest.
+- **Rejected:** reading Caddy or other proxy configs to link `:443` to an app (a parser per proxy). Connecting to ports to read banners (probing, D-96). A root helper or a new sudoers rule to name processes. Labels per user (one host has one truth).
+- **Consequence:** labels can go stale when an app moves to another port; the card shows the label next to what the host reports, so a mismatch is visible. One new table and two endpoints, no agent change.
+

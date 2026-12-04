@@ -61,6 +61,9 @@ type host struct {
 	// The ports the host listens on (M14, D-77). Only for a user who may open a shell on the
 	// host (they say which services run there), and only while it is online; absent otherwise.
 	Listeners []hostListener `json:"listeners,omitempty"`
+	// The names an admin gave to ports of this host (M18 Part 6, D-103). For the same people as the
+	// listeners, but whether or not the host is online: a label outlives the port being open.
+	PortLabels []portLabel `json:"port_labels,omitempty"`
 	// The agent's last hello. nil until the first hello arrives.
 	Info *protocol.Hello `json:"info"`
 }
@@ -329,6 +332,13 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 		return nil, err
 	}
 
+	// Read before the host rows are opened: the database has one connection (db.go), so a query made
+	// while those rows are open would wait for them forever.
+	labels, err := s.allPortLabels()
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := s.db.Query(hostQuery+where+` ORDER BY a.name COLLATE NOCASE`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query hosts: %w", err)
@@ -382,6 +392,9 @@ func (s *Server) loadHosts(u user, where string, args ...any) ([]host, error) {
 			}
 		}
 		h.Online, h.Heartbeat = s.agents.status(h.ID)
+		if h.CanShell {
+			h.PortLabels = labels[h.ID]
+		}
 		if h.Online && h.CanShell {
 			for _, l := range s.agents.listeners(h.ID) {
 				h.Listeners = append(h.Listeners, hostListener{Listener: l, Reach: reachOf(l.Addr)})

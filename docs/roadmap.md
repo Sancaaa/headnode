@@ -346,7 +346,7 @@ Not in M17: `enable` and `disable` at boot, a polkit rule, letting the dashboard
 
 ---
 
-## M18 — Docker Networks, exposure and network graphs (D-96 to D-102) · built, waits for its tests (parts 1 to 5 written 2026-12-04; the "Done when" lines are not yet checked)
+## M18 — Docker Networks, exposure and network graphs (D-96 to D-103) · built, waits for its tests (parts 1 to 6 written 2026-12-04; the "Done when" lines are not yet checked)
 The idea: the Networks tab of the Docker page lists every network with its members as one long line. It should show, at a glance, which project a network belongs to, whether it is internal, which members are stopped, and which containers join two networks. Read-only; nothing new to click except **Show empty**.
 
 - [x] Agent: each network gets `internal`, `subnet` (first IPAM config, empty if none) and `project` (label `com.docker.compose.project`); each member gets `state` (from the container list the agent already reads). Added to `protocol.DockerNetwork` and `DockerNetworkMember`, and to `docs/protocol.md`. Agent 0.16.1
@@ -384,7 +384,21 @@ The idea: the Networks tab of the Docker page lists every network with its membe
 
 **Done when:** Exposure has no Graph and no Export, and a `100.x` address says Tailscale range; the sidebar Network page shows every visible host and one edge per tunnel, a hover card, and a click that lands on that host's Network tab in Graph mode; the host graph shows projects as groups, a container on two networks between them, a published database port as a port node, and tunnels as nodes that lead to the other host; pan, zoom, pinch and Fit work; a viewer does not see hosts or tunnels of groups they cannot see.
 
-Not in M18: history or diffs of exposure, a "new open port" alert, scans and firewall rules, lines between hosts other than tunnels, saving node positions.
+**Part 6: what a port is for, and hover cards that say enough (D-103)** (owner's review, 2026-12-04: ports such as 8085, 8095 and 8100 did not show, nothing said what a port is for, and the hover card printed `[object HTMLDivElement]`)
+- [x] Fix the hover card: its parts are inserted as elements, never turned into text
+- [x] **Host only ports in the graph**: the host graph also draws listeners bound to loopback, dimmed, behind a **Host only** toggle (on by default); the List view is unchanged
+- [x] **Well-known port hints**: a fixed table in the page (22 ssh, 53 dns, 67 dhcp, 80 http, 443 https, 2379–2380 etcd, 6443 Kubernetes API, 8472/udp flannel VXLAN, 10250 kubelet, 41641/udp Tailscale, 51820/udp WireGuard, and the usual database ports); shown as "usually <name>", never as fact
+- [x] **Port labels**: an admin names a port of a host (protocol, port, label up to 40 characters, for example `8085 → orchestra-node`). Stored on the server in a small `port_labels` table (host, protocol, port, label), changed with `PUT /api/hosts/{id}/port-labels/{proto}/{port}` and `DELETE` on the same path (admin only, audited), and sent with the host's listeners. Shown in the List view, the graph and the hover card. A label stays when the port closes, so it is ready when the app comes back; deleting the host deletes its labels
+- [x] **Hover cards by node:**
+  - port: protocol and port, bind address, reach (Network, Host only, Only <address>, Tailscale range), process when the agent could read it, the label, the hint, the container that publishes it, and tunnels using it
+  - host: OS, agent version, online since, CPU, memory and disk, number of ports per reach, open alerts, tunnels in and out
+  - container: image and tag, revision, state and status, project and service, address per network, published ports, Exposure findings
+  - network: driver, subnet, internal or not, number of members, project
+  - service: unit, state, since when
+
+**Done when:** a hover card never shows `[object …]`; on the VPS, 8085, 8095 and 8100 appear dimmed with Host only on and disappear with it off; `:6443` shows "usually Kubernetes API"; an admin labels 8085 as `orchestra-node` and the label shows in List, Graph and hover, a non-admin cannot change it, and the audit log has the change; each node type's card has the fields above that the host reports.
+
+Not in M18: history or diffs of exposure, a "new open port" alert, scans and firewall rules, lines between hosts other than tunnels, saving node positions, reading Caddy or other proxy configs to link `:443` to an app, probing ports for banners, a root helper to name processes.
 
 ---
 

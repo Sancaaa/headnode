@@ -165,6 +165,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/hosts/{id}/watched", s.handleGetWatched)
 	api.HandleFunc("PUT /api/hosts/{id}/watched/{unit}", s.handlePutWatched)
 	api.HandleFunc("DELETE /api/hosts/{id}/watched/{unit}", s.handleDeleteWatched)
+	// What an admin calls a port of a host (M18 Part 6, D-103). Admin only: a label is what everybody
+	// who can open the host will read.
+	api.HandleFunc("PUT /api/hosts/{id}/port-labels/{proto}/{port}", s.adminOnly(s.handlePutPortLabel))
+	api.HandleFunc("DELETE /api/hosts/{id}/port-labels/{proto}/{port}", s.adminOnly(s.handleDeletePortLabel))
 	api.HandleFunc("GET /api/me/telegram", s.handleGetMyTelegram)
 	api.HandleFunc("POST /api/me/telegram/link", s.handleLinkTelegram)
 	api.HandleFunc("DELETE /api/me/telegram", s.handleUnlinkTelegram)

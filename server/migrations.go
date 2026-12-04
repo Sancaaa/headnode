@@ -129,6 +129,21 @@ var migrations = []string{
 		unit     TEXT NOT NULL,
 		PRIMARY KEY (agent_id, unit)
 	)`,
+	// M18 Part 6 (D-103): what an admin calls a port of a host ("8085 = orchestra-node"). The agent
+	// cannot know it (it may not read other accounts' processes, D-48), so the name is kept here. Like
+	// watched_services it belongs to the host and goes with it; it is not tied to the port being open,
+	// so a label waits for the app to come back. The CHECKs are a second line behind the handler: a bad
+	// row is refused by the database itself. updated_by is whoever last wrote it, and is cleared (not
+	// the label) if that user is ever removed.
+	`CREATE TABLE port_labels (
+		agent_id   TEXT    NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+		proto      TEXT    NOT NULL CHECK (proto IN ('tcp', 'udp')),
+		port       INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+		label      TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 40),
+		updated_at INTEGER NOT NULL,
+		updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		PRIMARY KEY (agent_id, proto, port)
+	)`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a

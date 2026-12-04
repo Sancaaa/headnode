@@ -2954,6 +2954,120 @@ function mergePublished(portStrings) {
   return ports;
 }
 
+function splitRepoTag(tag) {
+  const colon = tag.lastIndexOf(':');
+  const slash = tag.lastIndexOf('/');
+  if (colon > slash) return { repo: tag.slice(0, colon), tag: tag.slice(colon + 1) };
+  return { repo: tag, tag: 'latest' };
+}
+
+// A name match on purpose (the page says so): the image is all the agent knows about what runs inside.
+const DB_IMAGE = /postgres|mysql|mariadb|redis|mongo|memcached/i;
+
+// One entry per container, and the findings of the fixed rules. Pure: it only reads what it is given.
+// At module level because the Exposure tab and the hover card of a container in the host graph
+// (D-103) must say the same thing, and a second copy of the rules would drift.
+function buildExposure(containers, networks) {
+  const netsOf = new Map(); // container name -> the networks it is a member of
+  for (const net of networks) {
+    for (const m of net.containers || []) {
+      if (!netsOf.has(m.name)) netsOf.set(m.name, []);
+      netsOf.get(m.name).push(net);
+    }
+  }
+
+  const items = containers.map((c) => {
+    const ports = mergePublished(c.ports);
+    const nets = netsOf.get(c.name) || [];
+    // Same network means every port is reachable (D-96). A stopped member is left out; an empty
+    // state is an agent older than 0.16.1, which is treated as running (D-97).
+    const reaches = new Set();
+    for (const net of nets) {
+      for (const m of net.containers || []) {
+        if (m.name !== c.name && (!m.state || m.state === 'running')) reaches.add(m.name);
+      }
+    }
+    return {
+      c, ports, nets,
+      running: c.state === 'running',
+      hostMode: c.network_mode === 'host', // empty from an agent older than 0.16.2: no such finding then
+      reaches: [...reaches].sort(),
+    };
+  });
+
+  // Fixed rules, each with one sentence of why (the name of the container is shown in front of it).
+  const findings = [];
+  for (const it of items) {
+    const c = it.c;
+    const open = it.ports.filter((p) => p.kind === 'network');
+    if (open.length > 0 && DB_IMAGE.test(splitRepoTag(c.image).repo)) {
+      findings.push({
+        rule: 'Database published', container: c.name,
+        text: 'runs ' + c.image + ', which looks like a database or cache, and publishes ' +
+          open.map((p) => p.pub + '/' + p.proto).join(', ') + ' to the network: anyone who can reach this host can try to connect.',
+      });
+    }
+    if (it.hostMode) {
+      findings.push({
+        rule: 'Host network', container: c.name,
+        text: 'uses host networking, so it has no network of its own: every port it listens on is open on the host itself, and Docker lists no published ports for it.',
+      });
+    }
+    if (it.running && it.nets.some((n) => n.name === 'bridge')) {
+      findings.push({
+        rule: 'Default bridge', container: c.name,
+        text: 'runs on the default bridge network, where it shares one flat network with every other container there and cannot look them up by name: give it a network of its own.',
+      });
+    }
+    for (const net of it.nets) {
+      if (net.project && net.project !== c.project) {
+        findings.push({
+          rule: 'Other project', container: c.name,
+          text: 'is on ' + net.name + ', a network of the project ' + net.project + (c.project ? ' while it belongs to ' + c.project : '') +
+            ': it can reach every container of that project.',
+        });
+      }
+    }
+  }
+  return { items, findings };
+}
+
+// ----- what a port is for (M18 Part 6, D-103)
+
+// Ports with a usual use, one table (D-103). It is a guess by number and the page says so ("usually"):
+// anything can listen on any port. `proto` '' means both. Ranges are [from, to].
+const WELL_KNOWN_PORTS = [
+  { proto: '', ports: [22, 22], name: 'ssh' },
+  { proto: '', ports: [53, 53], name: 'dns' },
+  { proto: 'udp', ports: [67, 67], name: 'dhcp' },
+  { proto: 'tcp', ports: [80, 80], name: 'http' },
+  { proto: 'tcp', ports: [443, 443], name: 'https' },
+  { proto: 'tcp', ports: [2379, 2380], name: 'etcd' },
+  { proto: 'tcp', ports: [3306, 3306], name: 'mysql' },
+  { proto: 'tcp', ports: [5432, 5432], name: 'postgres' },
+  { proto: 'tcp', ports: [6379, 6379], name: 'redis' },
+  { proto: 'tcp', ports: [6443, 6443], name: 'Kubernetes API' },
+  { proto: 'tcp', ports: [10250, 10250], name: 'kubelet' },
+  { proto: 'tcp', ports: [27017, 27017], name: 'mongodb' },
+  { proto: 'udp', ports: [8472, 8472], name: 'flannel VXLAN' },
+  { proto: 'udp', ports: [41641, 41641], name: 'Tailscale' },
+  { proto: 'udp', ports: [51820, 51820], name: 'WireGuard' },
+];
+
+// "usually ssh", or '' when the table has nothing for it. Always worded as a habit, never as a fact.
+function portHint(proto, port) {
+  const n = Number(port);
+  const found = WELL_KNOWN_PORTS.find((w) => (w.proto === '' || w.proto === proto) && n >= w.ports[0] && n <= w.ports[1]);
+  return found ? 'usually ' + found.name : '';
+}
+
+// The label an admin gave this port of this host, or ''. Absent for a host the person may not open a
+// shell on (the server does not send it, like the listeners).
+function portLabelOf(host, proto, port) {
+  const found = (host.port_labels || []).find((l) => l.proto === proto && l.port === Number(port));
+  return found ? found.label : '';
+}
+
 // What a stack button will run, for the dialogs. The agent gives the start of the
 // command with the stack (`command`), built from the same labels it will use.
 function stackCommand(stack, action, volumes) {
@@ -3118,13 +3232,6 @@ function mountDocker(host, box) {
   const list = (items) => (items && items.length > 0 ? items.join(', ') : '—');
   const shortId = (id) => (id || '').replace(/^sha256:/, '').slice(0, 12);
   const statusDot = (kind, title) => h('span', { class: 'docker-dot ' + kind, title: title || null });
-
-  function splitRepoTag(tag) {
-    const colon = tag.lastIndexOf(':');
-    const slash = tag.lastIndexOf('/');
-    if (colon > slash) return { repo: tag.slice(0, colon), tag: tag.slice(colon + 1) };
-    return { repo: tag, tag: 'latest' };
-  }
 
   function imageParts(img) {
     if (!img.tags || img.tags.length === 0) {
@@ -3315,7 +3422,7 @@ function mountDocker(host, box) {
       { id: 'volumes', label: 'Volumes', count: String(data.volumes.length) },
       { id: 'networks', label: 'Networks', count: String(data.networks.length) },
       // The count is the number of findings, and nothing when there are none: "0" would read as an empty tab.
-      { id: 'exposure', label: 'Exposure', count: buildExposure().findings.length || '' },
+      { id: 'exposure', label: 'Exposure', count: buildExposure(data.containers, data.networks).findings.length || '' },
     ];
     tabsBar.replaceChildren(...tabs.map((tab) => {
       const btn = h('button', {
@@ -3479,7 +3586,7 @@ function mountDocker(host, box) {
         rows,
         none));
     } else if (activeTab === 'exposure') {
-      const model = buildExposure();
+      const model = buildExposure(data.containers, data.networks);
       nodes.push(...exposureNotes(), findingsBlock(model.findings));
       const items = model.items.filter((it) => matches(
         q, it.c.name, it.c.image, it.c.project, it.c.service, it.c.state,
@@ -3766,75 +3873,6 @@ function mountDocker(host, box) {
 
   // ---- Exposure tab (D-96 step 2, D-98): who can reach each container, worked out in the
   // browser from the containers and networks already loaded. Nothing here asks Docker for more.
-
-  // A name match on purpose (the page says so): the image is all the agent knows about what runs inside.
-  const DB_IMAGE = /postgres|mysql|mariadb|redis|mongo|memcached/i;
-
-  // One entry per container, and the findings. Pure: it only reads what is loaded.
-  function buildExposure() {
-    const netsOf = new Map(); // container name -> the networks it is a member of
-    for (const net of data.networks) {
-      for (const m of net.containers || []) {
-        if (!netsOf.has(m.name)) netsOf.set(m.name, []);
-        netsOf.get(m.name).push(net);
-      }
-    }
-
-    const items = data.containers.map((c) => {
-      const ports = mergePublished(c.ports);
-      const nets = netsOf.get(c.name) || [];
-      // Same network means every port is reachable (D-96). A stopped member is left out; an empty
-      // state is an agent older than 0.16.1, which is treated as running (D-97).
-      const reaches = new Set();
-      for (const net of nets) {
-        for (const m of net.containers || []) {
-          if (m.name !== c.name && (!m.state || m.state === 'running')) reaches.add(m.name);
-        }
-      }
-      return {
-        c, ports, nets,
-        running: c.state === 'running',
-        hostMode: c.network_mode === 'host', // empty from an agent older than 0.16.2: no such finding then
-        reaches: [...reaches].sort(),
-      };
-    });
-
-    // Fixed rules, each with one sentence of why (the name of the container is shown in front of it).
-    const findings = [];
-    for (const it of items) {
-      const c = it.c;
-      const open = it.ports.filter((p) => p.kind === 'network');
-      if (open.length > 0 && DB_IMAGE.test(splitRepoTag(c.image).repo)) {
-        findings.push({
-          rule: 'Database published', container: c.name,
-          text: 'runs ' + c.image + ', which looks like a database or cache, and publishes ' +
-            open.map((p) => p.pub + '/' + p.proto).join(', ') + ' to the network: anyone who can reach this host can try to connect.',
-        });
-      }
-      if (it.hostMode) {
-        findings.push({
-          rule: 'Host network', container: c.name,
-          text: 'uses host networking, so it has no network of its own: every port it listens on is open on the host itself, and Docker lists no published ports for it.',
-        });
-      }
-      if (it.running && it.nets.some((n) => n.name === 'bridge')) {
-        findings.push({
-          rule: 'Default bridge', container: c.name,
-          text: 'runs on the default bridge network, where it shares one flat network with every other container there and cannot look them up by name: give it a network of its own.',
-        });
-      }
-      for (const net of it.nets) {
-        if (net.project && net.project !== c.project) {
-          findings.push({
-            rule: 'Other project', container: c.name,
-            text: 'is on ' + net.name + ', a network of the project ' + net.project + (c.project ? ' while it belongs to ' + c.project : '') +
-              ': it can reach every container of that project.',
-          });
-        }
-      }
-    }
-    return { items, findings };
-  }
 
   function exposureNotes() {
     return [
@@ -5196,6 +5234,56 @@ function mountNetwork(first, box) {
     return 'Only ' + l.addr;
   }
 
+  // What this port is for, as far as anyone knows: the admin's label first, and under it what the port
+  // number is usually used for (never given as a fact). A headnode tunnel has neither.
+  function labelCell(l) {
+    if (l.tunnel) return h('td', {}, h('span', { class: 'sub' }, '—'));
+    const label = portLabelOf(host, l.proto, l.port);
+    const hint = portHint(l.proto, l.port);
+    if (!label && !hint) return h('td', {}, h('span', { class: 'sub' }, '—'));
+    return h('td', {}, label ? h('span', { class: 'tag' }, label) : null, hint ? h('div', { class: 'sub' }, hint) : null);
+  }
+
+  // The label dialog (D-103): an admin names a port, or removes the name. The page is static, so it
+  // reads the host again when the dialog has closed.
+  function labelDialog(proto, port) {
+    const current = portLabelOf(host, proto, port);
+    const input = h('input', { class: 'input', type: 'text', maxlength: '40', value: current, placeholder: 'for example orchestra-node', autocomplete: 'off' });
+    const path = '/api/hosts/' + host.id + '/port-labels/' + proto + '/' + port;
+    const fields = [
+      h('p', { class: 'sub' }, 'Port ' + port + '/' + proto + ' on ' + host.name + '. The name is shown to everyone who can see this host\'s ports. ' +
+        'The agent cannot tell what a port is for when the program belongs to another account, so this is where you say it.'),
+      field('Label (up to 40 characters)', input),
+    ];
+    let dialog = null; // set below; the button only uses it when it is clicked
+    if (current) {
+      const remove = button('Remove label', 'btn btn-danger btn-small', async () => {
+        remove.disabled = true;
+        const result = await api('DELETE', path);
+        if (result.ok) {
+          dialog.submit.closest('dialog').close();
+        } else {
+          remove.disabled = false;
+          messageDialog('Could not remove the label', errorText(result));
+        }
+      });
+      fields.push(h('div', { class: 'profile-actions' }, remove));
+    }
+    dialog = openDialog({
+      title: 'Label port ' + port + '/' + proto,
+      fields,
+      submitLabel: 'Save',
+      onClose: reload,
+      onSubmit: async () => {
+        const label = input.value.trim();
+        if (!label) return 'Type a label' + (current ? ', or use Remove label.' : '.');
+        const result = await api('PUT', path, { label });
+        return result.ok ? null : errorText(result);
+      },
+    });
+    input.focus();
+  }
+
   function draw() {
     const info = host.info || {};
     const ips = info.lan_ips || [];
@@ -5219,13 +5307,17 @@ function mountNetwork(first, box) {
       nodes.push(
         h('table', {},
           h('thead', {}, h('tr', {},
-            h('th', {}, 'Port'), h('th', {}, 'Protocol'), h('th', {}, 'Address'), h('th', {}, 'Process'),
+            h('th', {}, 'Port'), h('th', {}, 'Protocol'), h('th', {}, 'Address'), h('th', {}, 'Process'), h('th', {}, 'Label'),
             h('th', {}, 'Reachable from'), h('th', { class: 'col-act' }, ''))),
           h('tbody', {}, shown.map((l) => h('tr', { class: 'static' },
-            h('td', { class: 'num name' }, String(l.port)),
+            // An admin clicks the port to name it (D-103); everybody else just reads the number.
+            h('td', { class: 'num name' }, isAdmin() && !l.tunnel
+              ? button(String(l.port), 'link-button name', () => labelDialog(l.proto, l.port))
+              : String(l.port)),
             h('td', { class: 'sub' }, l.proto.toUpperCase()),
             h('td', { class: 'mono' }, l.addr),
             h('td', {}, l.tunnel ? h('span', { class: 'tag' }, 'headnode tunnel') : (l.name || h('span', { class: 'sub' }, '—'))),
+            labelCell(l),
             h('td', {}, reachCell(l)),
             // A tunnel dials 127.0.0.1, so it reaches a TCP port on the loopback or on every address.
             h('td', { class: 'col-act' }, l.proto === 'tcp' && l.reach !== 'address' && !l.tunnel && canTunnel(host)
@@ -5233,7 +5325,23 @@ function mountNetwork(first, box) {
               : null))))),
         h('p', { class: 'sub' }, '"Network" means reachable from the host\'s own networks: a router or a cloud firewall may still ' +
           'block it from outside. The names come from the process list, which the agent can read only for its own account\'s ' +
-          'programs, so a port can be listed without one.'));
+          'programs, so a port can be listed without one. The label is what an admin says the port is for' +
+          (isAdmin() ? ' (click a port number to set it)' : '') + '; the grey text under it is only what that number is usually used for.'));
+    }
+
+    // A label stays when its port closes, so it is ready when the app comes back. Listed here too, or an admin
+    // could never remove a label of a port that is not open now.
+    const openKeys = new Set(all.map((l) => l.proto + ':' + l.port));
+    const idle = (host.port_labels || []).filter((l) => !openKeys.has(l.proto + ':' + l.port));
+    if (idle.length > 0) {
+      nodes.push(
+        h('h2', {}, 'Labelled, not open now'),
+        h('div', { class: 'net-chips' }, idle.map((l) => {
+          const text = l.port + '/' + l.proto + ' · ' + l.label;
+          return h('span', { class: 'net-chip' }, isAdmin()
+            ? button(text, 'link-button mono', () => labelDialog(l.proto, l.port))
+            : h('span', { class: 'mono' }, text));
+        })));
     }
     box.replaceChildren(...nodes);
   }
@@ -5321,6 +5429,8 @@ function graphStyle(c) {
     { selector: 'node.port', style: { shape: 'hexagon', width: 20, height: 20, 'font-size': 10 } },
     { selector: 'node.port.exposed', style: { 'border-color': c.warn } },
     { selector: 'node.port.hostonly', style: { 'border-color': c.ok } },
+    // A loopback listener of the host (D-103): drawn, but quieter than what is open to the network.
+    { selector: 'node.port.quiet', style: { opacity: 0.55, 'border-style': 'dashed' } },
     { selector: 'node.service', style: { shape: 'tag', 'border-color': c.accent } },
     { selector: 'node.service.down', style: { 'border-color': c.danger, 'background-color': c.danger } },
     { selector: 'edge', style: {
@@ -5339,11 +5449,15 @@ function graphStyle(c) {
 }
 
 // The card under the mouse: a title and label/value rows, built with h() like the rest of the page.
+// The rows are spread into the list, not nested in it: replaceChildren() turns a nested array into
+// text ("[object HTMLDivElement]"), and it only takes elements and strings.
+// A row's value may be a string or a number; an empty one hides the row, so a card only shows what the
+// host reported.
 function graphCardNodes(tip) {
+  const rows = (tip.rows || []).filter((row) => row && row[1] != null && row[1] !== '');
   return [
     h('div', { class: 'graph-card-title' }, tip.title),
-    (tip.rows || []).filter(([, value]) => value != null && value !== '').map(([label, value]) =>
-      h('div', { class: 'graph-card-row' }, h('span', {}, label), h('span', {}, String(value)))),
+    ...rows.map(([label, value]) => h('div', { class: 'graph-card-row' }, h('span', {}, label), h('span', {}, String(value)))),
   ];
 }
 
@@ -5431,19 +5545,39 @@ function createGraph(cytoscape, box, { lead = [], elements, onTap, onDoubleTap }
   };
 }
 
-// What the hover card of a host says. `alerts` is null when the list could not be read, and then
-// the count is a dash rather than a 0 that would look like "all is well".
-// There is no "online since" in what the server sends (it gives the machine's uptime from the
-// heartbeat, and when it was last seen), so the card says "Host uptime".
+// What the hover card of a host says (D-103). `alerts` is null when the list could not be read, and
+// then the count is a dash rather than a 0 that would look like "all is well".
+// There is no "online since" in what the server sends (only the machine's uptime from the heartbeat,
+// and when the host was last seen), so the card says "Host uptime" and does not make a time up.
+// A field the host did not send gives an empty value, and graphCardNodes() leaves that row out.
 function hostTip(host, { tunnels = [], alerts = null } = {}) {
   const hb = host.heartbeat;
   let open = '—';
   if (alerts) open = String(alerts.filter((a) => a.host === host.id && a.severity !== 'info').length);
   let listening;
-  if (!host.can_shell) listening = 'not shown to you';
-  else if (!host.online) listening = 'not known: offline';
-  else if (!versionAtLeast(host.version, TUNNEL_AGENT_FROM)) listening = 'not reported: old agent';
-  else listening = String((host.listeners || []).filter((l) => l.reach === 'network' && !l.tunnel).length);
+  if (!host.can_shell) {
+    listening = 'not shown to you';
+  } else if (!host.online) {
+    listening = 'not known: offline';
+  } else if (!versionAtLeast(host.version, TUNNEL_AGENT_FROM)) {
+    listening = 'not reported: old agent';
+  } else {
+    // One port is one entry whatever its address families; a port on the loopback and on every address
+    // counts as open to the network, as the graph draws it.
+    const reachOfPort = new Map();
+    for (const l of host.listeners || []) {
+      if (l.tunnel) continue;
+      const key = l.proto + ':' + l.port;
+      const rank = { network: 3, address: 2, host: 1 };
+      if (!reachOfPort.has(key) || rank[l.reach] > rank[reachOfPort.get(key)]) reachOfPort.set(key, l.reach);
+    }
+    const per = { network: 0, host: 0, address: 0 };
+    for (const reach of reachOfPort.values()) per[reach] += 1;
+    listening = reachOfPort.size === 0
+      ? '0'
+      : [per.network ? per.network + ' open to the network' : '', per.host ? per.host + ' host only' : '',
+        per.address ? per.address + ' on one address' : ''].filter(Boolean).join(' · ');
+  }
   const out = tunnels.filter((t) => t.src_host === host.id).length;
   const inn = tunnels.filter((t) => t.dst_host === host.id).length;
   return {
@@ -5454,9 +5588,38 @@ function hostTip(host, { tunnels = [], alerts = null } = {}) {
       host.online
         ? ['Host uptime', hb ? formatDuration(hb.uptime_sec) : '']
         : ['Last seen', host.last_seen_at ? relativeTime(host.last_seen_at) : 'never connected'],
-      ['Open to the network', listening],
+      ['CPU', host.online && hb ? Math.round(hb.cpu_percent) + '%' : ''],
+      ['Memory', host.online && hb && hb.mem_total > 0 ? percent(hb.mem_used, hb.mem_total) + '% of ' + formatBytes(hb.mem_total) : ''],
+      ['Disk', host.online && hb && hb.disk_total > 0 ? percent(hb.disk_used, hb.disk_total) + '% of ' + formatBytes(hb.disk_total) : ''],
+      ['Ports', listening],
       ['Open alerts', open],
       ['Tunnels', 'out ' + out + ' · in ' + inn],
+    ],
+  };
+}
+
+// The hover card of a port, from every place a port is drawn (a listener of the host, a port Docker
+// publishes). Each caller gives what it knows and the rest stays empty, so the card never says more
+// than the host sent. `tunnels` are those of this host; the ones that end at this port, or that
+// listen on it, are named (a tunnel is TCP).
+//   host, proto, port   which port           addrs     the addresses it is bound to
+//   reach               a label of reachOf   process   the name the agent could read, or ''
+//   container, inner    the container that publishes it and the port inside it
+function portTip({ host, proto, port, addrs, reach, process = '', container = '', inner = '', tunnels = [] }) {
+  const using = proto === 'tcp'
+    ? tunnels.filter((t) => (t.dst_host === host.id && t.dst_port === Number(port)) || (t.src_host === host.id && t.src_port === Number(port)))
+    : [];
+  return {
+    title: 'Port ' + port + '/' + proto + (container ? ' → ' + container : ' on the host'),
+    rows: [
+      ['Label', portLabelOf(host, proto, port)],
+      ['Hint', portHint(proto, port)],
+      ['Reach', reach],
+      ['Bound to', (addrs || []).join(', ')],
+      ['Process', process],
+      ['Published by', container],
+      ['Container port', inner],
+      ['Tunnels', using.map((t) => t.src_name + ':' + t.src_port + ' → ' + t.dst_name + ':' + t.dst_port).join(', ')],
     ],
   };
 }
@@ -5630,13 +5793,18 @@ function networkViewSwitch(host, view) {
 //   docker   { containers, networks } or null     watched  [unit, …] or null
 //   tunnels  the tunnels the server listed        hosts    the hosts this person may see
 //   alerts   the open alerts, or null
-function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
+//   hostOnly draw the ports that listen on the loopback too, dimmed (the Host only toggle, D-103)
+function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts, hostOnly = true }) {
   const els = [];
   const node = (id, label, classes, tip, extra = {}) => els.push({ group: 'nodes', data: { id, label, tip, ...extra }, classes });
   const edge = (id, source, target, classes = '') => els.push({ group: 'edges', data: { id, source, target }, classes });
+  // The text on a port node: the number, and the admin's label after it when there is one.
+  const portText = (proto, port) => ':' + port + (portLabelOf(host, proto, port) ? ' ' + portLabelOf(host, proto, port) : '');
+  // What the card of a container says about its exposure: the findings of the fixed rules that name it.
+  const exposure = docker ? buildExposure(docker.containers, docker.networks) : null;
 
   const dockerTip = docker ? count(docker.containers.length, 'container', 'containers') : '';
-  const centre = hostTip(host);
+  const centre = hostTip(host, { tunnels, alerts });
   if (dockerTip) centre.rows.push(['Docker', dockerTip]);
   node('host', host.name, 'host ' + (host.online ? 'online' : 'offline'), centre);
 
@@ -5663,14 +5831,24 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
       const ports = mergePublished(c.ports);
       const nets = netsOf.get(c.name) || [];
       const running = c.state === 'running';
+      // The address of this container on each network it is on, from the member lists of the networks.
+      const onNet = (net) => {
+        const m = (net.containers || []).find((x) => x.name === c.name);
+        return net.name + (m && m.address ? ' ' + m.address : '');
+      };
+      const found = exposure.findings.filter((f) => f.container === c.name).map((f) => f.rule);
       node('c:' + c.name, c.name, 'container' + (running ? '' : ' stopped'), {
         title: c.name,
         rows: [
-          ['Image', c.image],
-          ['State', c.status || c.state],
+          ['Image', c.image], // the tag is part of it
+          ['Revision', c.revision ? c.revision.slice(0, 7) : ''],
+          ['State', c.status && c.status !== c.state ? c.state + ': ' + c.status : c.state],
           ['Project', c.project],
-          ['Networks', c.network_mode === 'host' ? 'host' : nets.map((n) => n.name).join(', ')],
+          ['Service', c.service],
+          ['Networks', c.network_mode === 'host' ? 'host' : nets.map(onNet).join(', ')],
           ['Published', ports.map((p) => p.pub + ' → ' + p.priv + '/' + p.proto + ' ' + p.reach).join(', ')],
+          // Only where the rules ran: an empty list says "none", it is not a missing field.
+          ['Exposure', found.length > 0 ? found.join(', ') : 'no findings'],
         ],
       }, c.project ? { parent: 'p:' + c.project } : {});
       for (const net of nets) edge('cn:' + c.name + ':' + net.name, 'c:' + c.name, 'n:' + net.name);
@@ -5679,10 +5857,9 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
       for (const p of ports) {
         publishedKeys.add(p.proto + ':' + p.pub);
         const id = 'pt:' + c.name + ':' + p.pub + '/' + p.proto;
-        node(id, ':' + p.pub, 'port ' + (p.kind === 'network' ? 'exposed' : p.kind === 'host' ? 'hostonly' : ''), {
-          title: 'Port ' + p.pub + '/' + p.proto + ' → ' + c.name,
-          rows: [['Reach', p.reach], ['Addresses', p.addrs.join(', ')], ['Container port', p.priv]],
-        });
+        node(id, portText(p.proto, p.pub), 'port ' + (p.kind === 'network' ? 'exposed' : p.kind === 'host' ? 'hostonly' : ''), portTip({
+          host, proto: p.proto, port: p.pub, addrs: p.addrs, reach: p.reach, container: c.name, inner: p.priv + '/' + p.proto, tunnels,
+        }));
         edge('pe:' + id, id, 'c:' + c.name, 'directed');
       }
     }
@@ -5693,33 +5870,57 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
         rows: [
           ['Driver', net.driver],
           ['Subnet', net.subnet],
-          ['Internal', net.internal ? 'yes: no internet access, not reachable from outside' : ''],
+          ['Internal', typeof net.internal === 'boolean' ? (net.internal ? 'yes: no internet access, not reachable from outside' : 'no') : ''],
           ['Project', net.project],
-          ['Containers', String((net.containers || []).length)],
+          ['Members', String((net.containers || []).length)],
         ],
       });
     }
   }
 
-  // The ports the host itself reports as open to the network (from the last heartbeat), that no container
-  // publishes: those are the host's own services. One node per port, whatever address families it uses.
-  const seen = new Set();
+  // The ports the host itself reports (from the last heartbeat) that no container publishes: those are the
+  // host's own services. One node per port, whatever address families it uses. A port open to the network
+  // is drawn as it always was; one bound to the loopback only is drawn dimmed, and only with Host only on
+  // (D-103): apps behind a reverse proxy listen there, and leaving them out made the graph look empty.
+  // The port of a headnode tunnel is the tunnel's own listener, which has a node of its own (below).
+  const mine = new Map(); // proto:port -> its listeners
   for (const l of host.listeners || []) {
     const key = l.proto + ':' + l.port;
-    if (l.reach !== 'network' || l.tunnel || publishedKeys.has(key) || seen.has(key)) continue;
-    seen.add(key);
-    node('lp:' + key, ':' + l.port, 'port exposed', {
-      title: 'Port ' + l.port + '/' + l.proto + ' on the host',
-      rows: [['Reach', 'Network'], ['Process', l.name], ['Address', l.addr]],
-    });
+    if (l.tunnel || publishedKeys.has(key)) continue;
+    if (!mine.has(key)) mine.set(key, []);
+    mine.get(key).push(l);
+  }
+  for (const [key, ls] of mine) {
+    const open = ls.filter((l) => l.reach === 'network');
+    const loopback = ls.filter((l) => l.reach === 'host');
+    if (open.length === 0 && (loopback.length === 0 || !hostOnly)) continue; // "one address" ports stay out, as before
+    const shown = open.length > 0 ? open : loopback;
+    const { proto, port } = shown[0];
+    node('lp:' + key, portText(proto, port), open.length > 0 ? 'port exposed' : 'port hostonly quiet', portTip({
+      host, proto, port, addrs: [...new Set(shown.map((l) => l.addr))],
+      // Use the server's reach for loopback so addresses like 127.0.0.53 still read "Host only".
+      reach: shown[0].reach === 'host' ? 'Host only' : reachOf(shown[0].addr).label,
+      process: (shown.find((l) => l.name) || {}).name || '', tunnels,
+    }));
     edge('le:' + key, 'lp:' + key, 'host', 'directed');
   }
 
-  const down = new Set((alerts || []).filter((a) => a.host === host.id && a.rule === 'service_down').map((a) => a.subject));
+  // A Watched service: its state from the last heartbeat (the server gives it only to people who may use
+  // the Services tab) and, when it is down, since when the alert has been open.
+  const downAlert = new Map((alerts || []).filter((a) => a.host === host.id && a.rule === 'service_down').map((a) => [a.subject, a]));
+  const states = (host.heartbeat && host.heartbeat.units) || {};
   for (const unit of watched || []) {
-    node('s:' + unit, unit, 'service' + (down.has(unit) ? ' down' : ''), {
+    const alert = downAlert.get(unit);
+    node('s:' + unit, unit, 'service' + (alert ? ' down' : ''), {
       title: unit,
-      rows: [['Watched service', down.has(unit) ? 'not active: an alert is open' : 'no open alert']],
+      rows: [
+        ['Unit', unit + '.service'],
+        ['State', states[unit] || (alert ? 'not active' : '')],
+        // The host says how a unit is now, not since when it has been so: the only start the page has is
+        // the alert that opened when it went down, so "since" is only given for a service that is down.
+        ['Not active since', alert ? relativeTime(alert.opened_at) : ''],
+        ['Alert', alert ? 'open' : (alerts ? 'none open' : '')],
+      ],
     });
     edge('se:' + unit, 's:' + unit, 'host');
   }
@@ -5733,7 +5934,7 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts }) {
     const other = visible.get(otherId);
     if (!other) continue;
     if (!els.some((e) => e.data.id === 'h:' + otherId)) {
-      node('h:' + otherId, other.name, 'host remote go ' + (other.online ? 'online' : 'offline'), hostTip(other, { tunnels }),
+      node('h:' + otherId, other.name, 'host remote go ' + (other.online ? 'online' : 'offline'), hostTip(other, { tunnels, alerts }),
         { hostId: otherId, canShell: other.can_shell });
     }
     const outgoing = t.src_host === host.id;
@@ -5755,12 +5956,21 @@ function mountHostGraph(first, box, lead) {
   let graph = null;
   let reading = null; // the Docker read in flight
   let drawing = 0;
+  let shown = null; // what the last draw fetched, so that the toggle can draw again without asking again
+  let hostOnly = true; // draw the ports that listen on the loopback too (D-103)
   const refresh = iconButton('Refresh', ICON_REFRESH, () => draw(false));
-  const bar = [lead, refresh];
+  // Ticking it shows more, it does not narrow the list; it is not kept between visits (nothing in the graph is).
+  const hostOnlyBox = h('input', { type: 'checkbox', checked: '' });
+  hostOnlyBox.addEventListener('change', () => {
+    hostOnly = hostOnlyBox.checked;
+    if (shown) render();
+  });
+  const bar = [lead, refresh, h('label', { class: 'toggle', title: 'Ports that listen on this host only (127.0.0.1), such as an app behind a reverse proxy' }, hostOnlyBox, 'Host only')];
 
   async function draw(useGiven) {
     const mine = ++drawing;
     if (reading) reading.cancel();
+    shown = null;
     if (graph) {
       graph.destroy();
       graph = null;
@@ -5779,7 +5989,8 @@ function mountHostGraph(first, box, lead) {
     reading = host.online && hasDocker(host) && dockerState === 'ok' ? readDocker(host) : null;
     const [hostsRes, tunnelsRes, alertsRes, watchedRes, cytoscape, docker] = await Promise.all([
       api('GET', '/api/hosts'),
-      api('GET', '/api/tunnels?host=' + encodeURIComponent(host.id)),
+      // Read all visible tunnels so remote peer nodes' hover cards show their full in/out counts.
+      api('GET', '/api/tunnels'),
       api('GET', '/api/alerts'),
       api('GET', '/api/hosts/' + host.id + '/watched'),
       loadCytoscape().catch(() => null),
@@ -5809,13 +6020,28 @@ function mountHostGraph(first, box, lead) {
     if (!tunnelsRes.ok) missing.push('The tunnels could not be read (' + errorText(tunnelsRes) + ').');
     if (!alertsRes.ok) missing.push('The open alerts could not be read: a Watched service is not marked when it is down.');
 
-    const elements = hostGraphElements(host, {
-      docker: docker && !docker.error ? docker : null,
-      watched: watchedRes.ok ? watchedRes.data.units || [] : null,
-      tunnels: tunnelsRes.ok ? tunnelsRes.data.tunnels || [] : [],
-      hosts: hostsRes.ok ? hostsRes.data : [],
-      alerts: alertsRes.ok ? alertsRes.data : null,
-    });
+    shown = {
+      cytoscape, missing,
+      input: {
+        docker: docker && !docker.error ? docker : null,
+        watched: watchedRes.ok ? watchedRes.data.units || [] : null,
+        tunnels: tunnelsRes.ok ? tunnelsRes.data.tunnels || [] : [],
+        hosts: hostsRes.ok ? hostsRes.data : [],
+        alerts: alertsRes.ok ? alertsRes.data : null,
+      },
+    };
+    render();
+  }
+
+  // Draws what draw() fetched. The toggle calls it alone: the layout runs again (positions are not
+  // kept, like for every draw), but nothing is asked of the server or of Docker again.
+  function render() {
+    if (graph) {
+      graph.destroy();
+      graph = null;
+    }
+    const { cytoscape, missing, input } = shown;
+    const elements = hostGraphElements(host, { ...input, hostOnly });
     graph = createGraph(cytoscape, box, {
       lead: bar,
       elements,
@@ -5835,7 +6061,8 @@ function mountHostGraph(first, box, lead) {
     if (missing.length > 0) box.append(h('div', { class: 'notice graph-notes' }, missing.map((text) => h('div', {}, text))));
     box.append(h('p', { class: 'sub graph-notes' },
       'Click a node to light up what it touches; double click a container to open it in the Docker tab. ' +
-      'Orange rim: a port open to the network; green: open to this host only. Dashed: an internal network, or a tunnel that is not active. ' +
+      'Orange rim: a port open to the network; green and faded: open to this host only (the Host only box). A port shows its label when an admin gave it one, ' +
+      'and its card says what it is usually used for. Dashed: an internal network, or a tunnel that is not active. ' +
       'Containers of one Compose project sit in one box. The picture is a snapshot: use Refresh.'));
   }
 
@@ -6529,6 +6756,8 @@ const AUDIT_LABELS = {
   service_restart: 'Service restarted',
   service_watch: 'Service watched',
   service_unwatch: 'Service not watched any more',
+  port_label_set: 'Port label set',
+  port_label_delete: 'Port label removed',
 };
 
 // What a session is called in the log. The server writes the same two actions
