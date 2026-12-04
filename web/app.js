@@ -67,7 +67,6 @@ const ICON_TUNNEL = 'M2.5 5.5h11M10.5 2.5l3 3-3 3M13.5 10.5h-11M5.5 7.5l-3 3 3 3
 const ICON_DOCKER ='M1.8 8.8h10.2c.6-1.2 1.7-1.6 2.5-1.2-.3 1-.3 1.7.1 2.2-.8 2.4-2.8 3.7-6.4 3.7-3.8 0-6.2-1.8-6.4-4.7zM4.2 8.8V6.2h5.6v2.6M7 6.2v2.6M6 6.2V3.8h2.4v2.4';
 
 const ICON_OVERVIEW = 'M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5h-4.5zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5h-4.5z';
-const ICON_NETWORK = 'M8 6a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM3.5 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12.5 13a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM7 5.7L4.5 10.2M9 5.7l2.5 4.5M5 11.5h6'; // three nodes joined
 const ICON_SETTINGS ='M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M9.5 3v3M5.5 10v3';
 
 // An address typed on the Profile is put in an href, so the page checks it again here, whatever the
@@ -4814,18 +4813,36 @@ function tunnelButton(host) {
 
 // ------------------------------------------------------------ the pages
 
-// The sidebar's Tunnels page: every tunnel headnode manages that this person may see, and
-// under them the `hnctl forward` connections that are open now.
+// The Table · Graph switch of the Tunnels page: each view has its own hash so Back works.
+function tunnelsViewSwitch(view) {
+  const choice = (id, label, href) => {
+    const b = button(label, 'btn btn-small', () => { location.hash = href; });
+    b.setAttribute('aria-pressed', id === view ? 'true' : 'false');
+    return b;
+  };
+  return h('span', { class: 'graph-switch' },
+    choice('table', 'Table', '#/tunnels'),
+    choice('graph', 'Graph', '#/tunnels?view=graph'));
+}
+
+// The sidebar's Tunnels page: Table (every tunnel headnode manages plus `hnctl forward` connections)
+// or Graph (hosts joined by those tunnels, moved here from its own Network entry).
 function renderTunnelsPage(data) {
   const box = h('div', {});
-  const list = mountTunnelList(box, { initial: data });
-  return [
+  const graph = /\?view=graph$/.test(location.hash);
+  const lead = tunnelsViewSwitch(graph ? 'graph' : 'table');
+  const ctrl = graph
+    ? mountNetworkMap(box, { lead, initialTunnels: data })
+    : mountTunnelList(box, { initial: data });
+  const page = [
     pageHead('Tunnels',
       'A way from a port on one host to a port on another, kept up by the server. It listens on 127.0.0.1 of its source ' +
       'and reaches 127.0.0.1 of its destination. All its traffic goes through this server.',
-      button('Add tunnel', 'btn btn-primary', () => addTunnelDialog({ onClose: list.reload }))),
-    box,
+      button('Add tunnel', 'btn btn-primary', () => addTunnelDialog({ onClose: ctrl.reload }))),
   ];
+  if (!graph) page.push(h('div', { class: 'graph-bar' }, lead));
+  page.push(box);
+  return page;
 }
 
 // The Tunnels tab of a host: the tunnels that have this host at either end.
@@ -4926,9 +4943,10 @@ function hostEnd(hostId, name, port) {
 }
 
 function tunnelsTable(tunnels, reload) {
-  return h('table', {},
+  return h('table', { class: 'tunnels-table' },
     h('thead', {}, h('tr', {},
       h('th', {}, 'Tunnel'),
+      h('th', {}, 'Note'),
       h('th', {}, 'Created by'),
       h('th', {}, 'Status'),
       h('th', {}, 'Since'),
@@ -4936,8 +4954,10 @@ function tunnelsTable(tunnels, reload) {
     h('tbody', {}, tunnels.map((t) => h('tr', { class: 'static' },
       h('td', {},
         h('div', { class: 'name' }, hostEnd(t.src_host, t.src_name, t.src_port), ' → ', hostEnd(t.dst_host, t.dst_name, t.dst_port)),
-        t.note ? h('div', { class: 'sub' }, t.note) : null,
         h('div', { class: 'sub' }, t.expires_at ? 'Expires ' + new Date(t.expires_at).toLocaleString() : 'Never expires')),
+      h('td', {}, t.can_change
+        ? button(t.note || 'Add note', t.note ? 'link-button' : 'link-button sub', () => editTunnelNoteDialog(t, reload))
+        : (t.note || h('span', { class: 'sub' }, '—'))),
       h('td', { class: 'sub' }, t.created_by_name),
       h('td', {}, tunnelStatus(t)),
       h('td', { class: 'sub' }, t.since ? relativeTime(t.since) : '—'),
@@ -4956,17 +4976,15 @@ function tunnelActions(t, reload) {
       reload();
     }));
   }
-  actions.push(
-    button('Note', 'link-button', () => editTunnelNoteDialog(t, reload)),
-    button('Delete', 'link-button danger-text', () => deleteTunnelDialog(t, reload)));
   // Opens infra-node's "add a host" form already filled in: the machine's name, this server's loopback and
   // the port the tunnel listens on (deploy.md). It sends nothing: the person looks at it and presses Save there.
   const add = infraLink('/#/hosts/add?name=' + encodeURIComponent(t.dst_name) +
     '&address=127.0.0.1&port=' + encodeURIComponent(t.src_port));
   if (add) {
-    actions.unshift(h('a', { class: 'link-button', href: add, target: '_blank', rel: 'noopener noreferrer' }, 'Add to infra-node ↗'));
+    actions.push(h('a', { class: 'link-button', href: add, target: '_blank', rel: 'noopener noreferrer' }, 'Add to infra-node ↗'));
   }
-  return h('div', { class: 'user-actions' }, actions);
+  actions.push(iconOnly('Delete tunnel', ICON_DELETE, () => deleteTunnelDialog(t, reload), 'danger-text'));
+  return h('div', { class: 'tunnel-actions' }, actions);
 }
 
 function editTunnelNoteDialog(t, onClose) {
@@ -4981,6 +4999,7 @@ function editTunnelNoteDialog(t, onClose) {
       return result.ok ? null : errorText(result);
     },
   });
+  note.focus();
 }
 
 function deleteTunnelDialog(t, onClose) {
@@ -5235,11 +5254,18 @@ function mountNetwork(first, box) {
   }
 
   // What this port is for, as far as anyone knows: the admin's label first, and under it what the port
-  // number is usually used for (never given as a fact). A headnode tunnel has neither.
+  // number is usually used for (never given as a fact). An admin clicks directly in the Label column
+  // to set or change it (D-103). A headnode tunnel has neither.
   function labelCell(l) {
     if (l.tunnel) return h('td', {}, h('span', { class: 'sub' }, '—'));
     const label = portLabelOf(host, l.proto, l.port);
     const hint = portHint(l.proto, l.port);
+    const open = () => labelDialog(l.proto, l.port);
+    if (isAdmin()) {
+      return h('td', {},
+        label ? button(label, 'tag', open) : button('Add label', 'link-button sub', open),
+        hint ? h('div', { class: 'sub' }, hint) : null);
+    }
     if (!label && !hint) return h('td', {}, h('span', { class: 'sub' }, '—'));
     return h('td', {}, label ? h('span', { class: 'tag' }, label) : null, hint ? h('div', { class: 'sub' }, hint) : null);
   }
@@ -5310,10 +5336,7 @@ function mountNetwork(first, box) {
             h('th', {}, 'Port'), h('th', {}, 'Protocol'), h('th', {}, 'Address'), h('th', {}, 'Process'), h('th', {}, 'Label'),
             h('th', {}, 'Reachable from'), h('th', { class: 'col-act' }, ''))),
           h('tbody', {}, shown.map((l) => h('tr', { class: 'static' },
-            // An admin clicks the port to name it (D-103); everybody else just reads the number.
-            h('td', { class: 'num name' }, isAdmin() && !l.tunnel
-              ? button(String(l.port), 'link-button name', () => labelDialog(l.proto, l.port))
-              : String(l.port)),
+            h('td', { class: 'num name' }, String(l.port)),
             h('td', { class: 'sub' }, l.proto.toUpperCase()),
             h('td', { class: 'mono' }, l.addr),
             h('td', {}, l.tunnel ? h('span', { class: 'tag' }, 'headnode tunnel') : (l.name || h('span', { class: 'sub' }, '—'))),
@@ -5326,7 +5349,7 @@ function mountNetwork(first, box) {
         h('p', { class: 'sub' }, '"Network" means reachable from the host\'s own networks: a router or a cloud firewall may still ' +
           'block it from outside. The names come from the process list, which the agent can read only for its own account\'s ' +
           'programs, so a port can be listed without one. The label is what an admin says the port is for' +
-          (isAdmin() ? ' (click a port number to set it)' : '') + '; the grey text under it is only what that number is usually used for.'));
+          (isAdmin() ? ' (click in the Label column to set it)' : '') + '; the grey text under it is only what that number is usually used for.'));
     }
 
     // A label stays when its port closes, so it is ready when the app comes back. Listed here too, or an admin
@@ -5406,16 +5429,17 @@ function graphColors() {
 }
 
 // Server/machine icon as a data URL for Cytoscape host nodes (CSP img-src allows data:).
-// encodeURIComponent keeps hex colors (#…) from being read as a URL fragment.
-function hostNodeIcon(color) {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + color +
-    '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-    '<rect x="3" y="4" width="18" height="6.5" rx="1.5"/>' +
-    '<rect x="3" y="13.5" width="18" height="6.5" rx="1.5"/>' +
-    '<circle cx="6.5" cy="7.25" r="0.9" fill="' + color + '" stroke="none"/>' +
-    '<circle cx="6.5" cy="16.75" r="0.9" fill="' + color + '" stroke="none"/>' +
-    '<line x1="10" y1="7.25" x2="17" y2="7.25"/>' +
-    '<line x1="10" y1="16.75" x2="17" y2="16.75"/>' +
+// Explicit 128x128 size + contain prevents SVG rasterization from clipping or blurring on canvas,
+// and encodeURIComponent keeps hex colors (#…) from being read as a URL fragment.
+function hostNodeIcon(stroke, fill, dashed = false) {
+  const dash = dashed ? ' stroke-dasharray="3 2"' : '';
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 24 24" fill="none">' +
+    '<rect x="2.5" y="3.5" width="19" height="7" rx="1.8" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.8"' + dash + '/>' +
+    '<rect x="2.5" y="13.5" width="19" height="7" rx="1.8" fill="' + fill + '" stroke="' + stroke + '" stroke-width="1.8"' + dash + '/>' +
+    '<circle cx="6.2" cy="7" r="1.1" fill="' + stroke + '"/>' +
+    '<circle cx="6.2" cy="17" r="1.1" fill="' + stroke + '"/>' +
+    '<line x1="9.5" y1="7" x2="17.5" y2="7" stroke="' + stroke + '" stroke-width="1.8" stroke-linecap="round"/>' +
+    '<line x1="9.5" y1="17" x2="17.5" y2="17" stroke="' + stroke + '" stroke-width="1.8" stroke-linecap="round"/>' +
     '</svg>';
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
@@ -5427,17 +5451,16 @@ function graphStyle(c) {
       'text-valign': 'bottom', 'text-margin-y': 5, 'text-wrap': 'ellipsis', 'text-max-width': 120,
       'background-color': c.bg, 'border-width': 2, 'border-color': c.border, width: 24, height: 24,
     } },
+    // Draw the machine icon directly without an outer wrapper box.
     { selector: 'node.host', style: {
-      shape: 'round-rectangle', width: 38, height: 38, 'font-size': 12, 'font-weight': 'bold',
-      'background-width': '62%', 'background-height': '62%', 'background-position-x': '50%', 'background-position-y': '50%',
-      'background-repeat': 'no-repeat',
+      shape: 'rectangle', width: 36, height: 36, 'font-size': 12, 'font-weight': 'bold',
+      'background-opacity': 0, 'border-width': 0,
+      'background-fit': 'contain', 'background-width': '100%', 'background-height': '100%',
+      'background-position-x': '50%', 'background-position-y': '50%', 'background-repeat': 'no-repeat',
     } },
     { selector: 'node.remote', style: { width: 30, height: 30 } },
-    { selector: 'node.online', style: { 'background-color': c.bg, 'border-color': c.ok, 'background-image': hostNodeIcon(c.ok) } },
-    { selector: 'node.offline', style: {
-      'background-color': c.bgActive, 'border-color': c.muted, 'border-style': 'dashed',
-      color: c.muted, 'background-image': hostNodeIcon(c.muted),
-    } },
+    { selector: 'node.online', style: { 'background-image': hostNodeIcon(c.ok, c.bg, false) } },
+    { selector: 'node.offline', style: { color: c.muted, 'background-image': hostNodeIcon(c.muted, c.bgActive, true) } },
     // A Compose project: a compound node that holds its containers.
     { selector: 'node.project', style: {
       shape: 'round-rectangle', 'background-color': c.bgActive, 'background-opacity': 0.5, 'border-style': 'dashed',
@@ -5466,6 +5489,7 @@ function graphStyle(c) {
     } },
     { selector: 'edge.inactive', style: { 'line-style': 'dashed', opacity: 0.6 } },
     { selector: '.focus', style: { 'border-width': 3, 'border-color': c.accent } },
+    { selector: 'node.host.focus', style: { 'border-width': 0, 'underlay-color': c.accent, 'underlay-opacity': 0.25, 'underlay-padding': 6, 'underlay-shape': 'round-rectangle' } },
     { selector: '.dim', style: { opacity: 0.15 } },
   ];
 }
@@ -5499,7 +5523,7 @@ function createGraph(cytoscape, box, { lead = [], elements, onTap, onDoubleTap }
     elements,
     style: graphStyle(graphColors()),
     layout: { name: 'cose', animate: false, padding: 30, nodeRepulsion: 9000, idealEdgeLength: 90, nodeDimensionsIncludeLabels: true },
-    minZoom: 0.2, maxZoom: 3, wheelSensitivity: 0.3,
+    minZoom: 0.2, maxZoom: 3, wheelSensitivity: 1,
     boxSelectionEnabled: false, autounselectify: true,
   });
 
@@ -5663,29 +5687,19 @@ function graphMessage(box, lead, text) {
   box.replaceChildren(h('div', { class: 'graph-bar' }, lead), h('div', { class: 'notice' }, text));
 }
 
-// ----- the sidebar's Network page: hosts, and the tunnels between them
+// ----- the Tunnels page's Graph view: hosts, and the tunnels between them
 
-function renderNetworkMap(hosts) {
-  const box = h('div', {});
-  mountNetworkMap(hosts, box);
-  return [
-    pageHead('Network',
-      'The hosts you can see, joined by the tunnels headnode manages. Hover a host for its details; click it to open its own graph.'),
-    box,
-  ];
-}
-
-function mountNetworkMap(firstHosts, box) {
+function mountNetworkMap(box, { lead = null, initialTunnels = null } = {}) {
   let disposed = false;
   let graph = null;
   let drawing = 0; // a slow answer for an older draw is dropped
-  const lead = [iconButton('Refresh', ICON_REFRESH, () => draw(false))];
+  const bar = [lead, iconButton('Refresh', ICON_REFRESH, () => draw(false))].filter(Boolean);
 
   async function draw(useGiven) {
     const mine = ++drawing;
     const [hostsRes, tunnelsRes, alertsRes, cytoscape] = await Promise.all([
-      useGiven ? { ok: true, data: firstHosts } : api('GET', '/api/hosts'),
-      api('GET', '/api/tunnels'),
+      api('GET', '/api/hosts'),
+      useGiven && initialTunnels ? { ok: true, data: initialTunnels } : api('GET', '/api/tunnels'),
       api('GET', '/api/alerts'),
       loadCytoscape().catch(() => null),
     ]);
@@ -5694,10 +5708,10 @@ function mountNetworkMap(firstHosts, box) {
       graph.destroy();
       graph = null;
     }
-    if (!hostsRes.ok) return graphMessage(box, lead, errorText(hostsRes));
+    if (!hostsRes.ok) return graphMessage(box, bar, errorText(hostsRes));
     const hosts = hostsRes.data;
-    if (hosts.length === 0) return graphMessage(box, lead, 'No hosts yet.');
-    if (!cytoscape) return graphMessage(box, lead, GRAPH_MISSING);
+    if (hosts.length === 0) return graphMessage(box, bar, 'No hosts yet.');
+    if (!cytoscape) return graphMessage(box, bar, GRAPH_MISSING);
 
     // The server only lists tunnels the person may see, and these hosts are only the ones they may see.
     // A tunnel whose other end is not in that list is not drawn at all (D-100): not even as a lone line.
@@ -5720,7 +5734,7 @@ function mountNetworkMap(firstHosts, box) {
     }
 
     graph = createGraph(cytoscape, box, {
-      lead,
+      lead: bar,
       elements,
       // The Network tab of a host needs the role of a shell; without it the host's own page is the place.
       onTap: (node) => {
@@ -5741,6 +5755,7 @@ function mountNetworkMap(firstHosts, box) {
       if (graph) graph.destroy();
     },
   };
+  return { reload: () => draw(false) };
 }
 
 // ----- a host's Network tab, Graph mode
@@ -7307,11 +7322,10 @@ function renderNav() {
     h('a', { href, class: href === active ? 'active' : null }, icon(iconPath), label);
 
   // Overview is the first page (M15, D-81); the Hosts list is the second.
-  // Tunnels is for everyone: a person without a shell anywhere simply sees an empty list.
-  // Network is for everyone too: the hosts and tunnels it draws are the ones the person may already see (D-100).
+  // Tunnels is for everyone: a person without a shell anywhere simply sees an empty list (or hosts without tunnels in Graph view).
   const items = [
     link('#/', 'Overview', ICON_OVERVIEW), link('#/hosts', 'Hosts', ICON_HOSTS),
-    link('#/network', 'Network', ICON_NETWORK), link('#/tunnels', 'Tunnels', ICON_TUNNEL),
+    link('#/tunnels', 'Tunnels', ICON_TUNNEL),
   ];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
@@ -7442,9 +7456,7 @@ const routes = [
   // static: they poll for themselves (every 5 s), so a dialog or a button is not redrawn under the hand.
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/network(\?view=graph)?$/, url: (m) => '/api/hosts/' + m[1], render: renderNetworkPage, nav: '#/hosts', title: 'Network', static: true },
   { pattern: /^#\/hosts\/([A-Za-z0-9_]+)\/tunnels$/, url: (m) => '/api/hosts/' + m[1], render: renderHostTunnelsPage, nav: '#/hosts', title: 'Tunnels', static: true },
-  { pattern: /^#\/tunnels$/, url: () => '/api/tunnels', render: renderTunnelsPage, nav: '#/tunnels', title: 'Tunnels', static: true },
-  // static: a graph is laid out once per visit and has a Refresh button, so no poll can shuffle it (D-100).
-  { pattern: /^#\/network$/, url: () => '/api/hosts', render: renderNetworkMap, nav: '#/network', title: 'Network', static: true },
+  { pattern: /^#\/tunnels(\?view=graph)?$/, url: () => '/api/tunnels', render: renderTunnelsPage, nav: '#/tunnels', title: 'Tunnels', static: true },
   { pattern: /^#\/users$/, url: () => '/api/users', render: renderUsers, nav: '#/users', title: 'Users' },
   // static: it holds forms, which the 2-second poll must not redraw while someone types.
   { pattern: /^#\/profile$/, url: () => '/api/me', render: renderProfile, nav: '', title: 'Profile', static: true },

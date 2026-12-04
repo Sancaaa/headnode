@@ -736,3 +736,12 @@ Format: `D-xx — title` · status · date
 - **Rejected:** reading Caddy or other proxy configs to link `:443` to an app (a parser per proxy). Connecting to ports to read banners (probing, D-96). A root helper or a new sudoers rule to name processes. Labels per user (one host has one truth).
 - **Consequence:** labels can go stale when an app moves to another port; the card shows the label next to what the host reports, so a mismatch is visible. One new table and two endpoints, no agent change.
 
+### D-104 — Global host-tunnel graph moves into Tunnels (`Table · Graph`), direct machine SVG icons, and in-column editing for labels and notes · accepted · 2026-12-04 · asked for by the owner · refines D-100 and D-103
+- **What:**
+  - The global map of hosts and tunnels moves out of its own sidebar item (`#/network`) into **Tunnels** (`#/tunnels` for **Table**, `#/tunnels?view=graph` for **Graph**), using the same switch pattern as a host's Network tab.
+  - Host nodes in both graphs render the 2-bay server SVG directly (`width="128" height="128"`, `background-fit: contain`, transparent node background and no outer border box) so the machine shape is unmistakable and stays sharp at any zoom level. Wheel zoom uses Cytoscape's normal sensitivity (`1`) instead of `0.3`.
+  - Editing lives in the column it belongs to: on **Host → Network**, admins click in the **Label** column (the label tag or `Add label`) rather than the port number; on **Tunnels**, **Note** gets its own column (click the note or `Add note` to open the note dialog), **Delete** becomes a trash icon button, and **Add to infra-node ↗** stays on one line.
+- **Why:** the global graph only ever showed hosts and tunnels, so having both **Network** and **Tunnels** in the sidebar split one concept across two nav items; putting **Table · Graph** inside **Tunnels** matches **Host → Network** (`List · Graph`). Clicking a Label or Note column directly is more intuitive than clicking a port number or hunting in an overcrowded action cell.
+- **Rejected:** keeping a separate `#/network` sidebar page alongside `#/tunnels`; inline `<input>` inside the polling Tunnels table (the 5-second redraw would drop focus and unsaved text, whereas the existing modal dialog stays outside `#view`).
+- **Consequence:** `#/network` is removed from the sidebar and router; all other graph behavior, permissions, and API endpoints remain unchanged.
+
