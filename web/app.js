@@ -5405,6 +5405,21 @@ function graphColors() {
   };
 }
 
+// Server/machine icon as a data URL for Cytoscape host nodes (CSP img-src allows data:).
+// encodeURIComponent keeps hex colors (#…) from being read as a URL fragment.
+function hostNodeIcon(color) {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="' + color +
+    '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    '<rect x="3" y="4" width="18" height="6.5" rx="1.5"/>' +
+    '<rect x="3" y="13.5" width="18" height="6.5" rx="1.5"/>' +
+    '<circle cx="6.5" cy="7.25" r="0.9" fill="' + color + '" stroke="none"/>' +
+    '<circle cx="6.5" cy="16.75" r="0.9" fill="' + color + '" stroke="none"/>' +
+    '<line x1="10" y1="7.25" x2="17" y2="7.25"/>' +
+    '<line x1="10" y1="16.75" x2="17" y2="16.75"/>' +
+    '</svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
 function graphStyle(c) {
   return [
     { selector: 'node', style: {
@@ -5412,10 +5427,17 @@ function graphStyle(c) {
       'text-valign': 'bottom', 'text-margin-y': 5, 'text-wrap': 'ellipsis', 'text-max-width': 120,
       'background-color': c.bg, 'border-width': 2, 'border-color': c.border, width: 24, height: 24,
     } },
-    { selector: 'node.host', style: { shape: 'round-rectangle', width: 34, height: 34, 'font-size': 12, 'font-weight': 'bold' } },
-    { selector: 'node.remote', style: { width: 28, height: 28 } },
-    { selector: 'node.online', style: { 'background-color': c.ok, 'border-color': c.ok } },
-    { selector: 'node.offline', style: { 'background-color': c.bgActive, 'border-color': c.muted, color: c.muted } },
+    { selector: 'node.host', style: {
+      shape: 'round-rectangle', width: 38, height: 38, 'font-size': 12, 'font-weight': 'bold',
+      'background-width': '62%', 'background-height': '62%', 'background-position-x': '50%', 'background-position-y': '50%',
+      'background-repeat': 'no-repeat',
+    } },
+    { selector: 'node.remote', style: { width: 30, height: 30 } },
+    { selector: 'node.online', style: { 'background-color': c.bg, 'border-color': c.ok, 'background-image': hostNodeIcon(c.ok) } },
+    { selector: 'node.offline', style: {
+      'background-color': c.bgActive, 'border-color': c.muted, 'border-style': 'dashed',
+      color: c.muted, 'background-image': hostNodeIcon(c.muted),
+    } },
     // A Compose project: a compound node that holds its containers.
     { selector: 'node.project', style: {
       shape: 'round-rectangle', 'background-color': c.bgActive, 'background-opacity': 0.5, 'border-style': 'dashed',
@@ -5708,9 +5730,8 @@ function mountNetworkMap(firstHosts, box) {
       },
     });
     box.append(h('p', { class: 'sub graph-notes' },
-      'Only tunnels are drawn: there is no line between hosts that can merely reach each other, because headnode cannot know that. ' +
-      'Dashed lines are tunnels that are not active. Hosts and tunnels of groups you cannot see are not shown.' +
-      (tunnelsRes.ok ? '' : ' The tunnels could not be read just now.')));
+      'Lines show managed tunnels only (dashed = inactive).' +
+      (tunnelsRes.ok ? '' : ' Tunnels could not be read just now.')));
   }
 
   draw(true);
@@ -5878,6 +5899,27 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts, host
     }
   }
 
+  // A Watched service: its state from the last heartbeat (the server gives it only to people who may use
+  // the Services tab) and, when it is down, since when the alert has been open.
+  const downAlert = new Map((alerts || []).filter((a) => a.host === host.id && a.rule === 'service_down').map((a) => [a.subject, a]));
+  const states = (host.heartbeat && host.heartbeat.units) || {};
+  const watchedSet = new Set(watched || []);
+  for (const unit of watchedSet) {
+    const alert = downAlert.get(unit);
+    node('s:' + unit, unit, 'service' + (alert ? ' down' : ''), {
+      title: unit,
+      rows: [
+        ['Unit', unit + '.service'],
+        ['State', states[unit] || (alert ? 'not active' : '')],
+        // The host says how a unit is now, not since when it has been so: the only start the page has is
+        // the alert that opened when it went down, so "since" is only given for a service that is down.
+        ['Not active since', alert ? relativeTime(alert.opened_at) : ''],
+        ['Alert', alert ? 'open' : (alerts ? 'none open' : '')],
+      ],
+    });
+    edge('se:' + unit, 's:' + unit, 'host');
+  }
+
   // The ports the host itself reports (from the last heartbeat) that no container publishes: those are the
   // host's own services. One node per port, whatever address families it uses. A port open to the network
   // is drawn as it always was; one bound to the loopback only is drawn dimmed, and only with Host only on
@@ -5896,33 +5938,15 @@ function hostGraphElements(host, { docker, watched, tunnels, hosts, alerts, host
     if (open.length === 0 && (loopback.length === 0 || !hostOnly)) continue; // "one address" ports stay out, as before
     const shown = open.length > 0 ? open : loopback;
     const { proto, port } = shown[0];
+    const proc = (shown.find((l) => l.name) || {}).name || '';
     node('lp:' + key, portText(proto, port), open.length > 0 ? 'port exposed' : 'port hostonly quiet', portTip({
       host, proto, port, addrs: [...new Set(shown.map((l) => l.addr))],
       // Use the server's reach for loopback so addresses like 127.0.0.53 still read "Host only".
       reach: shown[0].reach === 'host' ? 'Host only' : reachOf(shown[0].addr).label,
-      process: (shown.find((l) => l.name) || {}).name || '', tunnels,
+      process: proc, tunnels,
     }));
-    edge('le:' + key, 'lp:' + key, 'host', 'directed');
-  }
-
-  // A Watched service: its state from the last heartbeat (the server gives it only to people who may use
-  // the Services tab) and, when it is down, since when the alert has been open.
-  const downAlert = new Map((alerts || []).filter((a) => a.host === host.id && a.rule === 'service_down').map((a) => [a.subject, a]));
-  const states = (host.heartbeat && host.heartbeat.units) || {};
-  for (const unit of watched || []) {
-    const alert = downAlert.get(unit);
-    node('s:' + unit, unit, 'service' + (alert ? ' down' : ''), {
-      title: unit,
-      rows: [
-        ['Unit', unit + '.service'],
-        ['State', states[unit] || (alert ? 'not active' : '')],
-        // The host says how a unit is now, not since when it has been so: the only start the page has is
-        // the alert that opened when it went down, so "since" is only given for a service that is down.
-        ['Not active since', alert ? relativeTime(alert.opened_at) : ''],
-        ['Alert', alert ? 'open' : (alerts ? 'none open' : '')],
-      ],
-    });
-    edge('se:' + unit, 's:' + unit, 'host');
+    // Only link a port directly to a watched service when the kernel actually gave us that process name.
+    edge('le:' + key, 'lp:' + key, proc && watchedSet.has(proc) ? 's:' + proc : 'host', 'directed');
   }
 
   // Tunnels in and out. The other end is a node of its own and opens that host's graph; a tunnel to a
@@ -6060,10 +6084,8 @@ function mountHostGraph(first, box, lead) {
     });
     if (missing.length > 0) box.append(h('div', { class: 'notice graph-notes' }, missing.map((text) => h('div', {}, text))));
     box.append(h('p', { class: 'sub graph-notes' },
-      'Click a node to light up what it touches; double click a container to open it in the Docker tab. ' +
-      'Orange rim: a port open to the network; green and faded: open to this host only (the Host only box). A port shows its label when an admin gave it one, ' +
-      'and its card says what it is usually used for. Dashed: an internal network, or a tunnel that is not active. ' +
-      'Containers of one Compose project sit in one box. The picture is a snapshot: use Refresh.'));
+      'Click to highlight; double-click a container to open it. ' +
+      'Orange: network port; faded green: host only; dashed: internal or inactive. Hover for details.'));
   }
 
   draw(true);
