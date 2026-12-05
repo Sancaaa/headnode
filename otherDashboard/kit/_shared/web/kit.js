@@ -105,12 +105,15 @@ function safeDashboardURL(url) {
 }
 
 // The links under the nav: other apps, so each opens in a new tab. Nothing
-// when none is set. OTHER_DASHBOARDS is the tool's own list.
+// when none is set. OTHER_DASHBOARDS is the tool's own list ([key, label, logo]).
+// The badge is each dashboard's own Special Node (OD-35, headnode's D-94), not a generic icon.
 function otherDashboardLinks() {
   const links = (me && me.links) || {};
   const items = OTHER_DASHBOARDS
     .filter(([key]) => safeDashboardURL(links[key]))
-    .map(([key, label]) => h('a', { href: links[key], target: '_blank', rel: 'noopener noreferrer' }, icon(ICON_EXTERNAL), label + ' ↗'));
+    .map(([key, label, logo]) => h('a', { href: links[key], target: '_blank', rel: 'noopener noreferrer' },
+      logo ? h('img', { class: 'nav-logo', src: logo, alt: '' }) : icon(ICON_EXTERNAL),
+      label + ' ↗'));
   return items.length > 0 ? [h('div', { class: 'nav-label' }, 'Other dashboards'), ...items] : [];
 }
 // kit:end links

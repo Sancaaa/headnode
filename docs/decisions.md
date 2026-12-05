@@ -754,3 +754,9 @@ Format: `D-xx — title` · status · date
 - **Rejected:** Adding an API endpoint to search hosts on the server (`/api/hosts` already returns every host the user may see). Hiding **Add to infra-node ↗** behind a note check (owner chose to keep it on all changeable tunnels).
 - **Consequence:** Everything stays in `web/app.js` and `web/style.css`; no server or protocol change.
 
+### D-106 — Refreshing an expired tunnel asks for a new lifetime instead of reusing `enable` · accepted · 2026-12-05 · asked for by the owner · refines D-84
+- **What:** `POST /api/tunnels/{id}/refresh` (`{"expires_in":"8h"}`) brings back an expired tunnel (either already marked `disabled` with `reason = "expired"` by `reconcile`, or still `enabled` past its `expires_at`) with a new expiry counted from now (`1h`, `8h`, `1d`, `7d`, or `never`). In the dashboard, expired tunnels replace the hidden **Enable** action with **Refresh**, opening a modal dialog to pick the new lifetime. Like `enable`, it requires the creator or an admin with a shell on both hosts, transfers `created_by` to the caller, kicks the reconciler, and writes `tunnel_refresh` to the audit log.
+- **Why:** D-84 rejected letting `enable` revive an expired tunnel because `enable` takes no lifetime and would silently make a time-limited tunnel endless. Requiring a new `expires_in` preserves the explicit lifetime rule while keeping the existing row (note, ports, and port reservation).
+- **Rejected:** overloading `POST /api/tunnels/{id}/enable` with an optional body or 1-click fixed-duration renewal (either weakens D-84 or hides the lifetime choice). Allowing `refresh` on `stopped_at_host` tunnels (D-78 stops are reversed with `enable`).
+- **Consequence:** `POST /api/tunnels/{id}/enable` continues to return `409` for expired tunnels, no agent or WebSocket protocol change is needed, and `tunnel_refresh` joins D-79's tunnel audit events.
+

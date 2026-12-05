@@ -32,6 +32,7 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `GET`, `POST` | `/api/tunnels` | List the tunnels between hosts (and the open `hnctl forward` connections) / make one | M14 |
 | `PATCH`, `DELETE` | `/api/tunnels/{id}` | Change the note / delete | M14 |
 | `POST` | `/api/tunnels/{id}/enable` | Bring back a tunnel that was stopped at its host or disabled | M14 |
+| `POST` | `/api/tunnels/{id}/refresh` | Bring back an expired tunnel with a newly chosen lifetime | M14 |
 | `DELETE` | `/api/tunnels/forwards?login=&host=&target=` | End the open connections of one group of `hnctl forward` | M14 |
 | `GET` | `/api/alerts[?all=1]` | The open alerts of the hosts the user may see (with `all=1` also those resolved in the last 7 days) | M15 |
 | `POST` | `/api/alerts/{id}/ack` | Say "I know": the alert is not sent again | M15 |
@@ -182,7 +183,9 @@ A tunnel object:
 
 **`PATCH /api/tunnels/{id}`**: `{"note":"…"}` → the tunnel. **`DELETE /api/tunnels/{id}`** → `204`: the tunnel is gone and its connections end at once (audit `tunnel_delete`). Both are for the tunnel's creator or an administrator (`403` for anyone else who can see it).
 
-**`POST /api/tunnels/{id}/enable`** → the tunnel. For one that is `stopped_at_host` or `disabled` (not for one that `expired`: `409`, delete it and make a new one; and `409` for one that is `enabled` already). The user needs a shell on both hosts again, and **becomes the person whose right is checked from then on** (`created_by` and `created_by_name` change), because enabling a tunnel whose creator lost the role would otherwise disable it again at once. Audit `tunnel_enable`.
+**`POST /api/tunnels/{id}/enable`** → the tunnel. For one that is `stopped_at_host` or `disabled` (not for one that `expired`: `409`, refresh it with a new lifetime; and `409` for one that is `enabled` already). The user needs a shell on both hosts again, and **becomes the person whose right is checked from then on** (`created_by` and `created_by_name` change), because enabling a tunnel whose creator lost the role would otherwise disable it again at once. Audit `tunnel_enable`.
+
+**`POST /api/tunnels/{id}/refresh`**: `{"expires_in":"8h"}` → the tunnel. For an expired tunnel (`disabled` with `reason = "expired"`, or `enabled` whose `expires_at` has already passed), brings it back with a new `expires_at` counted from now using the same lifetimes as `POST /api/tunnels` (`1h`, `8h` default, `1d`, `7d`, or `never`). `400` for an unknown `expires_in`; `409` when the tunnel is not expired (`enabled` before expiry, `stopped_at_host`, or `disabled` for another reason). Like `enable`, requires the tunnel's creator or an administrator with a shell on both hosts, and moves `created_by` to the caller. Audit `tunnel_refresh` (`tunnel=3 web-01:15432 -> db-01:5432 expires=8h`).
 
 **`DELETE /api/tunnels/forwards?login=ID&host=ID&target=127.0.0.1:22`** → `{"ended":N}`: ends the open connections of one group of `hnctl forward`. `hnctl` itself keeps listening; what stops it is ending that login on the Profile page. The login's owner and administrators may; for anyone else it is `404`, like an unknown login.
 

@@ -314,6 +314,80 @@ func TestAnExpiredTunnelIsDisabledAndCannotBeEnabled(t *testing.T) {
 	}
 }
 
+func TestRefreshingAnExpiredTunnelReenablesItWithNewExpiry(t *testing.T) {
+	w, _, _ := newTunnelWorld(t)
+	_, made := createTunnel(t, w, "alice", tunnelBody(w, 15075))
+	refreshPath := "/api/tunnels/" + strconv.FormatInt(made.ID, 10) + "/refresh"
+
+	// A tunnel that has not expired cannot be refreshed.
+	if code := sendJSON(t, w.clients["alice"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "1d"}, nil); code != http.StatusConflict {
+		t.Errorf("refreshing an active tunnel: status = %d, want 409", code)
+	}
+
+	mustExec(t, w.s.db, `UPDATE tunnels SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Minute).Unix(), made.ID)
+	w.s.tunnels.reconcile()
+
+	if code := sendJSON(t, w.clients["alice"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "2w"}, nil); code != http.StatusBadRequest {
+		t.Errorf("invalid expires_in: status = %d, want 400", code)
+	}
+	if code := sendJSON(t, w.clients["bob"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "1d"}, nil); code != http.StatusNotFound {
+		t.Errorf("bob refreshing: status = %d, want 404", code)
+	}
+
+	var refreshed tunnelView
+	before := time.Now()
+	if code := sendJSON(t, w.clients["alice"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "1d"}, &refreshed); code != http.StatusOK {
+		t.Fatalf("alice refreshing: status = %d, want 200", code)
+	}
+	if refreshed.State != tunnelEnabled || refreshed.Reason != "" || refreshed.Status == "expired" {
+		t.Fatalf("after refresh: state=%q reason=%q status=%q, want enabled and not expired", refreshed.State, refreshed.Reason, refreshed.Status)
+	}
+	if refreshed.ExpiresAt == nil || refreshed.ExpiresAt.Before(before.Add(23*time.Hour)) {
+		t.Errorf("expires_at = %v, want ~24h from now", refreshed.ExpiresAt)
+	}
+	if !hasAudit(t, w.s, "tunnel_refresh") {
+		t.Error("no tunnel_refresh line in the audit log")
+	}
+
+	// Also works when expires_at passed before the reconciler ticked, and "never" clears expiry.
+	mustExec(t, w.s.db, `UPDATE tunnels SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Second).Unix(), made.ID)
+	var never tunnelView
+	if code := sendJSON(t, w.clients["alice"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "never"}, &never); code != http.StatusOK {
+		t.Fatalf("alice refreshing to never: status = %d, want 200", code)
+	}
+	if never.ExpiresAt != nil {
+		t.Errorf("expires_at = %v, want nil for never", never.ExpiresAt)
+	}
+
+	// A tunnel stopped at its host uses Enable, not Refresh.
+	mustExec(t, w.s.db, `UPDATE tunnels SET state = ?, reason = 'stopped at web-01' WHERE id = ?`, tunnelStoppedAtHost, made.ID)
+	if code := sendJSON(t, w.clients["alice"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "8h"}, nil); code != http.StatusConflict {
+		t.Errorf("refreshing a stopped_at_host tunnel: status = %d, want 409", code)
+	}
+}
+
+func TestRefreshingTransfersTheRightToTheRefresher(t *testing.T) {
+	w, _, _ := newTunnelWorld(t)
+	_, made := createTunnel(t, w, "alice", tunnelBody(w, 15076))
+	mustExec(t, w.s.db, `UPDATE tunnels SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Minute).Unix(), made.ID)
+	w.s.tunnels.reconcile()
+
+	// Remove alice's shell role; only an admin can refresh it now, taking ownership of the check.
+	alice := userIDOf(t, w.s.db, "alice")
+	groupPath := "/api/groups/" + strconv.FormatInt(w.groups["Office"], 10) + "/members/" + strconv.FormatInt(alice, 10)
+	if code := sendJSON(t, w.clients["root"], w.srv, "DELETE", groupPath, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("removing alice: status = %d, want 204", code)
+	}
+
+	refreshPath := "/api/tunnels/" + strconv.FormatInt(made.ID, 10) + "/refresh"
+	if code := sendJSON(t, w.clients["root"], w.srv, "POST", refreshPath, map[string]string{"expires_in": "8h"}, nil); code != http.StatusOK {
+		t.Fatalf("root refreshing: status = %d, want 200", code)
+	}
+	if got := storedTunnel(t, w, made.ID).CreatedBy; got != userIDOf(t, w.s.db, "root") {
+		t.Errorf("created_by = %d after root refreshed it, want root", got)
+	}
+}
+
 // ------------------------------------------------------------- the right to it
 
 func TestLosingTheShellRoleDisablesTheTunnelAndEndsItsListener(t *testing.T) {

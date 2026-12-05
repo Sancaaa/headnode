@@ -144,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH /api/tunnels/{id}", s.handlePatchTunnel)
 	api.HandleFunc("DELETE /api/tunnels/{id}", s.handleDeleteTunnel)
 	api.HandleFunc("POST /api/tunnels/{id}/enable", s.handleEnableTunnel)
+	api.HandleFunc("POST /api/tunnels/{id}/refresh", s.handleRefreshTunnel)
 	// Alerts (M15, D-80). Any user sees and acks the alerts of the hosts they may see; muting a
 	// host needs the role of a shell there; the thresholds are for administrators.
 	api.HandleFunc("GET /api/alerts", s.handleListAlerts)

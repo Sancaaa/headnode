@@ -152,6 +152,20 @@ var expiryChoices = map[string]time.Duration{
 	"1h": time.Hour, "8h": 8 * time.Hour, "1d": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "never": 0,
 }
 
+func resolveExpiry(expiresIn string, now time.Time) (norm string, expires sql.NullInt64, ok bool) {
+	if expiresIn == "" {
+		expiresIn = "8h"
+	}
+	lifetime, known := expiryChoices[expiresIn]
+	if !known {
+		return "", sql.NullInt64{}, false
+	}
+	if lifetime > 0 {
+		expires = sql.NullInt64{Int64: now.Add(lifetime).Unix(), Valid: true}
+	}
+	return expiresIn, expires, true
+}
+
 // validNote checks the optional note of a tunnel: at most maxTunnelNote characters and no
 // control characters (it is shown in a table, so a newline in it would break the row).
 func validNote(note string) bool {
@@ -175,10 +189,7 @@ func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Note = strings.TrimSpace(req.Note)
-	if req.ExpiresIn == "" {
-		req.ExpiresIn = "8h"
-	}
-	lifetime, knownExpiry := expiryChoices[req.ExpiresIn]
+	expiresIn, expires, knownExpiry := resolveExpiry(req.ExpiresIn, time.Now())
 	switch {
 	case req.SrcHost == "" || req.DstHost == "":
 		writeError(w, http.StatusBadRequest, "src_host and dst_host are required")
@@ -234,10 +245,6 @@ func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var expires sql.NullInt64
-	if lifetime > 0 {
-		expires = sql.NullInt64{Int64: time.Now().Add(lifetime).Unix(), Valid: true}
-	}
 	res, err := s.db.Exec(
 		`INSERT INTO tunnels (created_by, src_agent_id, src_port, dst_agent_id, dst_port, state, note, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -253,7 +260,7 @@ func (s *Server) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The note is left out of the audit line, like everything a person types in free text.
-	s.audit(u.ID, t.SrcID, "tunnel_create", fmt.Sprintf("tunnel=%d %s expires=%s", t.ID, s.tunnelLabel(t), req.ExpiresIn))
+	s.audit(u.ID, t.SrcID, "tunnel_create", fmt.Sprintf("tunnel=%d %s expires=%s", t.ID, s.tunnelLabel(t), expiresIn))
 	s.tunnels.kick()
 	writeJSON(w, http.StatusCreated, s.tunnelView(u, t))
 }
@@ -317,7 +324,7 @@ func (s *Server) handleEnableTunnel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "the tunnel is enabled already")
 		return
 	case t.State == tunnelDisabled && t.Reason == reasonExpired:
-		writeError(w, http.StatusConflict, "the tunnel expired: delete it and make a new one")
+		writeError(w, http.StatusConflict, "the tunnel expired: refresh it with a new lifetime")
 		return
 	}
 	for _, id := range []string{t.SrcID, t.DstID} {
@@ -335,6 +342,60 @@ func (s *Server) handleEnableTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(u.ID, t.SrcID, "tunnel_enable", fmt.Sprintf("tunnel=%d %s", t.ID, s.tunnelLabel(t)))
+	s.tunnels.kick()
+	t, _, err = s.loadTunnel(t.ID)
+	if err != nil {
+		internalError(w, "load tunnel", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.tunnelView(u, t))
+}
+
+// POST /api/tunnels/{id}/refresh {"expires_in": "8h"} brings back an expired tunnel with a
+// newly chosen lifetime. Unlike /enable (D-84), the caller explicitly picks a new expiry,
+// and like /enable, created_by moves to the caller so their shell permission governs it.
+func (s *Server) handleRefreshTunnel(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.requireTunnel(w, r, true)
+	if !ok {
+		return
+	}
+	var req struct {
+		ExpiresIn string `json:"expires_in"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	now := time.Now()
+	expiresIn, expires, knownExpiry := resolveExpiry(req.ExpiresIn, now)
+	if !knownExpiry {
+		writeError(w, http.StatusBadRequest, "expires_in must be 1h, 8h, 1d, 7d or never")
+		return
+	}
+	isExpired := (t.State == tunnelDisabled && t.Reason == reasonExpired) || (t.State == tunnelEnabled && t.expired(now))
+	if !isExpired {
+		writeError(w, http.StatusConflict, "only an expired tunnel can be refreshed")
+		return
+	}
+	u := currentUser(r)
+	for _, id := range []string{t.SrcID, t.DstID} {
+		if !s.requireHostAction(w, u, id, actionShell, "you do not have permission to open a tunnel on this host") {
+			return
+		}
+	}
+	res, err := s.db.Exec(
+		`UPDATE tunnels SET state = ?, reason = '', expires_at = ?, created_by = ?
+		 WHERE id = ? AND ((state = ? AND reason = ?) OR (state = ? AND expires_at IS NOT NULL AND expires_at <= ?))`,
+		tunnelEnabled, expires, u.ID, t.ID, tunnelDisabled, reasonExpired, tunnelEnabled, now.Unix(),
+	)
+	if err != nil {
+		internalError(w, "refresh tunnel", err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeError(w, http.StatusConflict, "only an expired tunnel can be refreshed")
+		return
+	}
+	s.audit(u.ID, t.SrcID, "tunnel_refresh", fmt.Sprintf("tunnel=%d %s expires=%s", t.ID, s.tunnelLabel(t), expiresIn))
 	s.tunnels.kick()
 	t, _, err = s.loadTunnel(t.ID)
 	if err != nil {

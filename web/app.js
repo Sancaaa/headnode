@@ -5013,7 +5013,9 @@ function tunnelsTable(tunnels, reload) {
     h('tbody', {}, tunnels.map((t) => h('tr', { class: 'static' },
       h('td', {},
         h('div', { class: 'name' }, hostEnd(t.src_host, t.src_name, t.src_port), ' → ', hostEnd(t.dst_host, t.dst_name, t.dst_port)),
-        h('div', { class: 'sub' }, t.expires_at ? 'Expires ' + new Date(t.expires_at).toLocaleString() : 'Never expires')),
+        h('div', { class: 'sub' }, t.expires_at
+          ? (t.status === 'expired' ? 'Expired ' : 'Expires ') + new Date(t.expires_at).toLocaleString()
+          : 'Never expires')),
       h('td', {}, t.can_change
         ? button(t.note || 'Add note', t.note ? 'link-button' : 'link-button sub', () => editTunnelNoteDialog(t, reload))
         : (t.note || h('span', { class: 'sub' }, '—'))),
@@ -5027,8 +5029,9 @@ function tunnelsTable(tunnels, reload) {
 function tunnelActions(t, reload) {
   if (!t.can_change) return null;
   const actions = [];
-  // Expired is not offered: an expired tunnel is deleted and made again (the server says 409).
-  if (t.state !== 'enabled' && t.status !== 'expired') {
+  if (t.status === 'expired') {
+    actions.push(button('Refresh', 'link-button', () => refreshTunnelDialog(t, reload)));
+  } else if (t.state !== 'enabled') {
     actions.push(button('Enable', 'link-button', async () => {
       const result = await api('POST', '/api/tunnels/' + t.id + '/enable');
       if (!result.ok) messageDialog('Could not enable the tunnel', errorText(result));
@@ -5044,6 +5047,33 @@ function tunnelActions(t, reload) {
   }
   actions.push(iconOnly('Delete tunnel', ICON_DELETE, () => deleteTunnelDialog(t, reload), 'danger-text'));
   return h('div', { class: 'tunnel-actions' }, actions);
+}
+
+function expirySelect() {
+  return h('select', { class: 'input' },
+    h('option', { value: '1h' }, '1 hour'),
+    h('option', { value: '8h', selected: '' }, '8 hours'),
+    h('option', { value: '1d' }, '1 day'),
+    h('option', { value: '7d' }, '7 days'),
+    h('option', { value: 'never' }, 'Never'));
+}
+
+function refreshTunnelDialog(t, onClose) {
+  const expires = expirySelect();
+  openDialog({
+    title: 'Refresh tunnel',
+    fields: [
+      h('p', {}, 'Choose a new lifetime for ', h('strong', {}, t.src_name + ':' + t.src_port + ' → ' + t.dst_name + ':' + t.dst_port), '.'),
+      field('Expires after', expires),
+    ],
+    submitLabel: 'Refresh tunnel',
+    onClose,
+    onSubmit: async () => {
+      const result = await api('POST', '/api/tunnels/' + t.id + '/refresh', { expires_in: expires.value });
+      return result.ok ? null : errorText(result);
+    },
+  });
+  expires.focus();
 }
 
 function editTunnelNoteDialog(t, onClose) {
@@ -5136,12 +5166,7 @@ async function addTunnelDialog({ src = '', dst = '', dstPort = '', onClose = nul
   const srcNote = h('p', { class: 'sub' });
   const srcHint = h('p', { class: 'warn' });
   const hnctlBox = h('div', {});
-  const expires = h('select', { class: 'input' },
-    h('option', { value: '1h' }, '1 hour'),
-    h('option', { value: '8h', selected: '' }, '8 hours'),
-    h('option', { value: '1d' }, '1 day'),
-    h('option', { value: '7d' }, '7 days'),
-    h('option', { value: 'never' }, 'Never'));
+  const expires = expirySelect();
   const note = h('input', { class: 'input', maxlength: '100', placeholder: 'Optional: what it is for, like "ssh for infra-node"' });
   const stopFields = h('div', {}, field('Expires after', expires), field('Note', note));
 
