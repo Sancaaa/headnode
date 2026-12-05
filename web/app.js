@@ -5029,21 +5029,21 @@ function tunnelsTable(tunnels, reload) {
 function tunnelActions(t, reload) {
   if (!t.can_change) return null;
   const actions = [];
-  if (t.status === 'expired') {
-    actions.push(button('Refresh', 'link-button', () => refreshTunnelDialog(t, reload)));
-  } else if (t.state !== 'enabled') {
-    actions.push(button('Enable', 'link-button', async () => {
-      const result = await api('POST', '/api/tunnels/' + t.id + '/enable');
-      if (!result.ok) messageDialog('Could not enable the tunnel', errorText(result));
-      reload();
-    }));
-  }
   // Opens infra-node's "add a host" form already filled in: the machine's name, this server's loopback and
   // the port the tunnel listens on (deploy.md). Names in infra-node are lowercase, so normalize here too.
   const add = infraLink('/#/hosts/add?name=' + encodeURIComponent(String(t.dst_name || '').trim().toLowerCase()) +
     '&address=127.0.0.1&port=' + encodeURIComponent(t.src_port));
   if (add) {
     actions.push(h('a', { class: 'link-button', href: add, target: '_blank', rel: 'noopener noreferrer' }, 'Add to infra-node ↗'));
+  }
+  if (t.status === 'expired') {
+    actions.push(iconOnly('Refresh tunnel', ICON_REFRESH, () => refreshTunnelDialog(t, reload)));
+  } else if (t.state !== 'enabled') {
+    actions.push(button('Enable', 'link-button', async () => {
+      const result = await api('POST', '/api/tunnels/' + t.id + '/enable');
+      if (!result.ok) messageDialog('Could not enable the tunnel', errorText(result));
+      reload();
+    }));
   }
   actions.push(iconOnly('Delete tunnel', ICON_DELETE, () => deleteTunnelDialog(t, reload), 'danger-text'));
   return h('div', { class: 'tunnel-actions' }, actions);
