@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"net/http"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestNextAttempt(t *testing.T) {
 
 func TestBackoffDelay(t *testing.T) {
 	// base delay per attempt; the real delay is base plus up to 50% jitter
-	bases := []time.Duration{1, 2, 4, 8, 16, 32, 60, 60, 60}
+	bases := []time.Duration{1, 2, 4, 8, 15, 15, 15}
 	for attempt, base := range bases {
 		base *= time.Second
 		for range 100 { // the jitter is random, so check many draws
@@ -33,7 +34,17 @@ func TestBackoffDelay(t *testing.T) {
 	}
 
 	// A very high attempt count (an agent offline for days) must not overflow.
-	if got := backoffDelay(1000); got < time.Minute || got >= 90*time.Second {
-		t.Errorf("attempt 1000: delay %v, want in [60s, 90s)", got)
+	if got := backoffDelay(1000); got < maxBackoff || got >= maxBackoff+maxBackoff/2 {
+		t.Errorf("attempt 1000: delay %v, want in [%v, %v)", got, maxBackoff, maxBackoff+maxBackoff/2)
+	}
+}
+
+func TestWSHTTPClientTLSHandshakeTimeout(t *testing.T) {
+	tr, ok := wsHTTPClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("wsHTTPClient.Transport is %T, want *http.Transport", wsHTTPClient.Transport)
+	}
+	if tr.TLSHandshakeTimeout != connectTimeout {
+		t.Errorf("TLSHandshakeTimeout = %v, want %v", tr.TLSHandshakeTimeout, connectTimeout)
 	}
 }

@@ -75,7 +75,7 @@ Every time someone opens a shell, a file view or a tunnel, a **new WebSocket** i
 The server **does not understand** what flows through a session. It only copies bytes from one side to the other (file `server/relay.go`). Shell, file manager and tunnel all use the same mechanism. The only differences are the `kind` and what the agent does with it.
 
 Relay rules:
-- If the other side does not arrive within 15 seconds, the session is cancelled.
+- If the other side does not arrive within 30 seconds, the session is cancelled.
 - If one side closes, the other side is closed too.
 - `sessionID` is a random 128-bit value, single-use, and bound to the user who requested it.
 

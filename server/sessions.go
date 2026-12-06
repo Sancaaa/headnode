@@ -22,7 +22,7 @@ import (
 
 // protocol.md §4: if the other side of a session has not arrived this long
 // after the session was created, the session is cancelled.
-const sessionPairTimeout = 15 * time.Second
+const sessionPairTimeout = 30 * time.Second
 
 // browserTunnelPort is the one port a browser may tunnel to on a host: the
 // standard VNC port, for the dashboard's screen viewer (D-49).

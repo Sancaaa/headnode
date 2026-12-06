@@ -133,9 +133,14 @@ func (c *client) tunnel(ctx context.Context, local net.Conn, host hostInfo, targ
 	}
 
 	// Attach to it. The token goes in the Authorization header, as for the API.
-	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// Allow slightly longer than the server's 30 s session pair timeout so a
+	// slow TLS/WebSocket handshake still pairs cleanly.
+	dialCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	ws, _, err := websocket.Dial(dialCtx, wsURL(c.server, "/ui/sessions/"+url.PathEscape(session.ID)),
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + c.token}}})
+		&websocket.DialOptions{
+			HTTPClient: newHTTPClient(0),
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + c.token}},
+		})
 	cancel()
 	if err != nil {
 		logf("%s: cannot attach to the tunnel: %v", from, err)

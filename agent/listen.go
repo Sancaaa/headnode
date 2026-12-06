@@ -20,7 +20,7 @@ import (
 var (
 	maxListeners     = 20               // listen sessions at once
 	maxListenerConns = 64               // connections of one listener that are waiting or carrying bytes
-	incomingWait     = 15 * time.Second // how long an accepted connection waits for its rconn session
+	incomingWait     = 30 * time.Second // how long an accepted connection waits for its rconn session (matches server sessionPairTimeout)
 )
 
 // tunnelListener is one listen session: a port on this host's loopback, and the connections

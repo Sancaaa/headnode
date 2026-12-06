@@ -445,7 +445,7 @@ func (m *tunnelManager) bridge(ctx context.Context, t tunnelRow, run *tunnelRun,
 	// Checked for every connection (D-77), not only when the tunnel came up.
 	if reason, err := m.s.tunnelVerdict(t); err != nil || reason != "" {
 		m.kick() // so that it is disabled now, and not at the next tick
-		return   // the agent closes the connection it holds after 15 seconds
+		return   // the agent closes the connection it holds after 30 seconds
 	}
 
 	var src, dst *internalSession

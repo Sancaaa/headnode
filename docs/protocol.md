@@ -625,7 +625,7 @@ Opening a session is audited (`session_open`), and so is its end (`session_close
 
 The server pairs them and copies every message from one to the other without reading it: text stays text, binary stays binary. It sends a ping on both sides every 30 seconds, so a peer that vanished without saying goodbye (a sleeping laptop) is noticed and the session ends.
 
-If the other side has not arrived 15 seconds after the session was created, the session is cancelled: whoever is waiting is closed with code `4000`. When one side closes, the other side is closed with the same code and reason. That is how "the shell exited" or "cannot start a shell: …" from the agent reaches the browser.
+If the other side has not arrived 30 seconds after the session was created, the session is cancelled: whoever is waiting is closed with code `4000`. When one side closes, the other side is closed with the same code and reason. That is how "the shell exited" or "cannot start a shell: …" from the agent reaches the browser.
 
 ### `shell`
 - params: `{"cols": 120, "rows": 32}`, and optionally `"run_as": "app1"` (M13, D-73).
@@ -701,7 +701,7 @@ Details of each operation:
 | 404 | The host does not exist or the user may not see it, or the agent said `no such file or directory`. |
 | 409 | The host is offline. |
 | 502 | The host closed the connection without a reason, or sent something unexpected. |
-| 504 | The host did not answer within 15 seconds. |
+| 504 | The host did not answer within 30 seconds. |
 
 The file is streamed: the server holds one chunk at a time and nothing is saved to disk, so memory use does not grow with the file. If the agent fails **after** the response has started, the server cuts the connection, so the browser reports a failed download instead of keeping a short file that looks complete. A browser that stops reading for a minute is dropped. The start of a transfer is audited as `file_download` with the path and size.
 
@@ -721,7 +721,7 @@ A tunnel between two hosts (`web-01:8080 → db-01:5432`) is made of three kinds
 **`listen`**: params `{"port": 15432, "to": "db-01:5432"}`. `to` is optional and **only text for the person at this host** (D-86): where the tunnel goes, as the tray icon and `headnode tunnels` show it (`127.0.0.1:15432 → db-01:5432`). The agent never connects to it and never decides anything from it; the server fills it in from the tunnel.
 - The agent listens on **`127.0.0.1:port` only** (D-35: a tunnel must not make a host listen to its whole network), port 1 to 65535. If it cannot, it closes the session with code `1011` and the operating system's own words as the reason (`"bind: address already in use"`, `"bind: permission denied"` below 1024 for an agent that is not root, D-48). A port out of range, or a host that already has **20** listen sessions, is closed the same way.
 - The session **lives as long as the listener**: the agent keeps listening until the server closes the session, and the port is free again when it does. The server sends nothing on it; the agent reads only to notice the close.
-- For every connection it accepts, the agent sends one text frame `{"type":"incoming","conn":N}`, with `N` counting from 1 for this listener. It then holds the connection for **at most 15 seconds**, waiting for its `rconn` session; when nobody comes, the connection is closed and `N` is gone.
+- For every connection it accepts, the agent sends one text frame `{"type":"incoming","conn":N}`, with `N` counting from 1 for this listener. It then holds the connection for **at most 30 seconds**, waiting for its `rconn` session; when nobody comes, the connection is closed and `N` is gone.
 - At most **64** connections of one listener are waiting or carrying bytes at once. One more is accepted and closed straight away, with no `incoming`: the program that connected sees a closed connection, like a full server.
 - The agent's log has one line when a listener opens or closes.
 - **After the person at the host closed the tunnels** (`tunnel_stop`, §3) and until the server has been told, the agent refuses a new `listen` with code `1011` and `"the tunnels of this host were stopped here"`: a listener opened in that moment would undo what the person just did.
@@ -826,4 +826,4 @@ Anything beyond this is out of scope: no force, no redeploy with another tag, no
 | 1000 | Normal (session finished, EOF) |
 | 1008 | Rejected: auth / permission / protocol mismatch |
 | 1011 | Error in agent or server; `reason` holds a short message |
-| 4000 | The other side of the session did not arrive within 15 seconds |
+| 4000 | The other side of the session did not arrive within 30 seconds |

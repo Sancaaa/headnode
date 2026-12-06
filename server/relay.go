@@ -21,7 +21,7 @@ const (
 	// proxies from dropping the connection, and it is also how we notice that
 	// a peer is gone without having said goodbye (a laptop that went to sleep).
 	relayPingEvery   = 30 * time.Second
-	relayPingTimeout = 10 * time.Second
+	relayPingTimeout = 20 * time.Second
 
 	// protocol.md §5: the other side of the session did not arrive in time.
 	closeNoPeer websocket.StatusCode = 4000

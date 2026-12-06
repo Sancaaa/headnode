@@ -61,19 +61,39 @@ const Version = "0.16.2"
 
 const (
 	heartbeatInterval = 20 * time.Second
-	writeTimeout      = 10 * time.Second
+	writeTimeout      = 20 * time.Second
 
 	// How long one dial + handshake may take. Without our own limit, a server
 	// whose packets are silently dropped (a firewall, a dead route) would hold
 	// us in the operating system's connect timeout, about 30 s, and the retry
-	// rhythm would be unpredictable.
-	connectTimeout = 10 * time.Second
+	// rhythm would be unpredictable. Must stay below the server's session pair
+	// timeout (30 s) and above Go's default 10 s TLS handshake timeout for
+	// laggy or NAT64 links.
+	connectTimeout = 25 * time.Second
+
+	// Cap reconnect backoff so a host recovers promptly once a flaky link clears.
+	maxBackoff = 15 * time.Second
 
 	// A connection that stayed up this long counts as healthy, so the next
 	// retry starts again from 1 s. One that dies within seconds (the server
 	// rejects us, for example) keeps the delay growing.
 	stableAfter = 30 * time.Second
 )
+
+// wsHTTPClient is shared across control and session WebSocket dials so slow TLS
+// handshakes on laggy or NAT64 links get the full connectTimeout instead of
+// http.DefaultTransport's 10 s limit.
+var wsHTTPClient = newWSHTTPClient()
+
+func newWSHTTPClient() *http.Client {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{}
+	}
+	cloned := tr.Clone()
+	cloned.TLSHandshakeTimeout = connectTimeout
+	return &http.Client{Transport: cloned}
+}
 
 // Run keeps the agent connected until ctx is cancelled: whenever the control
 // connection ends for any reason, it waits a little and connects again
@@ -138,12 +158,12 @@ func nextAttempt(attempt int, upFor time.Duration) int {
 }
 
 // backoffDelay is how long to wait before retry number attempt (0, 1, 2, ...):
-// 1 s, 2 s, 4 s, ... capped at 60 s, plus up to 50% random jitter. The jitter
-// stops hundreds of agents from reconnecting at the same moment after a
-// server restart.
+// 1 s, 2 s, 4 s, 8 s, capped at maxBackoff (15 s), plus up to 50% random jitter.
+// The jitter stops hundreds of agents from reconnecting at the same moment after
+// a server restart.
 func backoffDelay(attempt int) time.Duration {
-	delay := time.Minute
-	if attempt < 6 { // 1<<6 s = 64 s, already above the cap
+	delay := maxBackoff
+	if attempt < 4 { // 1<<4 s = 16 s, already above the cap
 		delay = time.Second << attempt
 	}
 	// math/rand is fine here: jitter only has to spread agents out, nobody
@@ -164,6 +184,19 @@ func authHeader(cfg Config) http.Header {
 	return http.Header{"Authorization": {"Bearer " + cfg.AgentID + "." + cfg.AgentSecret}}
 }
 
+// dialAgentWS dials an agent WebSocket endpoint with connectTimeout covering
+// TCP, TLS, and the WebSocket upgrade.
+func dialAgentWS(ctx context.Context, cfg Config, path string) (*websocket.Conn, string, error) {
+	url := wsURL(cfg.Server, path)
+	dialCtx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	conn, _, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{
+		HTTPClient: wsHTTPClient,
+		HTTPHeader: authHeader(cfg),
+	})
+	return conn, url, err
+}
+
 // connect dials the server and sends hello. On success the caller owns the
 // open connection and must close it.
 func connect(ctx context.Context, cfg Config) (*websocket.Conn, error) {
@@ -179,13 +212,7 @@ func connect(ctx context.Context, cfg Config) (*websocket.Conn, error) {
 	// The services a non-root agent may change through sudo (D-93): only the ones that passed its probe.
 	hello.ServiceControl = serviceControlHello()
 
-	url := wsURL(cfg.Server, "/agent/connect")
-
-	// This deadline only covers dialing and the handshake, not the connection
-	// that comes out of it.
-	dialCtx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	conn, _, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{HTTPHeader: authHeader(cfg)})
+	conn, url, err := dialAgentWS(ctx, cfg, "/agent/connect")
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", url, err)
 	}

@@ -18,10 +18,24 @@ type client struct {
 	http   *http.Client
 }
 
+const tlsHandshakeTimeout = 25 * time.Second
+
+func newHTTPClient(timeout time.Duration) *http.Client {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: timeout}
+	}
+	cloned := tr.Clone()
+	// Match the agent's TLS handshake budget so laggy links are not cut off at
+	// Go's 10 s DefaultTransport limit.
+	cloned.TLSHandshakeTimeout = tlsHandshakeTimeout
+	return &http.Client{Timeout: timeout, Transport: cloned}
+}
+
 func newClient(c config) *client {
 	// The timeout covers one API call (a list, opening a session). A tunnel is
 	// a WebSocket and is not subject to it.
-	return &client{server: c.Server, token: c.Token, http: &http.Client{Timeout: 30 * time.Second}}
+	return &client{server: c.Server, token: c.Token, http: newHTTPClient(35 * time.Second)}
 }
 
 // apiError is an error answer from the server: its status and its message.
@@ -101,7 +115,7 @@ type loginReply struct {
 // When the server asks for a one-time code (or first-time setup), promptOTP
 // receives the setup secret and otpauth:// URI (both empty when already set up).
 func login(server, username, password string, promptOTP func(secret, otpauthURI string) (string, error)) (config, error) {
-	c := &client{server: server, http: &http.Client{Timeout: 30 * time.Second}}
+	c := &client{server: server, http: newHTTPClient(35 * time.Second)}
 	var reply loginReply
 	err := c.do("POST", "/api/login", map[string]string{"username": username, "password": password, "client": "cli"}, &reply)
 	if err != nil {

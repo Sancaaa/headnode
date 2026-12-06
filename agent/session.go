@@ -49,10 +49,7 @@ func changeReporter(ctx context.Context, control *websocket.Conn, sessionID stri
 }
 
 func serveSession(ctx context.Context, cfg Config, control *websocket.Conn, open protocol.Open) error {
-	dialCtx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	conn, _, err := websocket.Dial(dialCtx, wsURL(cfg.Server, "/agent/sessions/"+url.PathEscape(open.SessionID)),
-		&websocket.DialOptions{HTTPHeader: authHeader(cfg)})
+	conn, _, err := dialAgentWS(ctx, cfg, "/agent/sessions/"+url.PathEscape(open.SessionID))
 	if err != nil {
 		return fmt.Errorf("connect the session: %w", err)
 	}
