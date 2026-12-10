@@ -2,7 +2,7 @@
   "tools": {
     "infra-node": { "dir": "../infra-node", "module": "infra-node" },
     "factory-node": { "dir": "../factory-node", "module": "factory-node" },
-    "orchestra-node": { "dir": "../orchestra-node", "module": "k3s-manager" }
+    "orchestra-node": { "dir": "../orchestra-node", "module": "orchestra-node" }
   },
   "files": [
     { "kit": "_shared/web/sadaharu.jpg", "to": "web/static/sadaharu.jpg" },
@@ -21,17 +21,17 @@
     { "kit": "_shared/go/web/security.go", "to": "internal/web/security.go" },
     { "kit": "_shared/go/web/users.go", "to": "internal/web/users.go" },
     { "kit": "_shared/go/web/totp_test.go", "to": "internal/web/totp_test.go" },
-    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/infra-manager/listen.go", "tools": ["infra-node"] },
-    { "kit": "_shared/go/cmd/password.go", "to": "cmd/infra-manager/password.go", "tools": ["infra-node"] },
-    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/infra-manager/password_unix.go", "tools": ["infra-node"] },
-    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/infra-manager/password_windows.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/infra-node/listen.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/infra-node/password.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/infra-node/password_unix.go", "tools": ["infra-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/infra-node/password_windows.go", "tools": ["infra-node"] },
     { "kit": "_shared/go/cmd/listen.go", "to": "cmd/factory-node/listen.go", "tools": ["factory-node"] },
     { "kit": "_shared/go/cmd/password.go", "to": "cmd/factory-node/password.go", "tools": ["factory-node"] },
     { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/factory-node/password_unix.go", "tools": ["factory-node"] },
     { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/factory-node/password_windows.go", "tools": ["factory-node"] },
-    { "kit": "_shared/go/cmd/password.go", "to": "cmd/server/password.go", "tools": ["orchestra-node"] },
-    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/server/password_unix.go", "tools": ["orchestra-node"] },
-    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/server/password_windows.go", "tools": ["orchestra-node"] }
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/orchestra-node/password.go", "tools": ["orchestra-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/orchestra-node/password_unix.go", "tools": ["orchestra-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/orchestra-node/password_windows.go", "tools": ["orchestra-node"] }
   ],
   "regions": [
     {
