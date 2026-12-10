@@ -107,6 +107,7 @@ Spacing scale (multiples of 4px): **4 · 8 · 12 · 16 · 24 · 32 · 40**.
 │                  │  Hosts                                       [Add host ▾]  │  h1 + primary button
 │ ▤ Hosts          │  Manage the machines connected to headnode.                │  description
 │ ⇅ Transfers      │                                                            │
+│ ↗ Publish        │                                                            │
 │ ⚿ Admin       ▾  │  [🔍 Search by name, OS, IP…              ] [≡ Filters ▾]  │  search + filter
 │   │ Users        │                                                            │
 │   │ Groups       │  (6 hosts · 4 online)                                      │  count pill
@@ -181,7 +182,8 @@ Spacing scale (multiples of 4px): **4 · 8 · 12 · 16 · 24 · 32 · 40**.
 | **Docker → Exposure** (M18, D-98, D-99) | A tab next to Networks: a note (ports Docker publishes are not blocked by `ufw`; *Network*, *Host only*, and an address in `100.64.0.0/10` shown as *Only <address> (Tailscale range)*; the database rule matches on the image name), the **findings** list (one tag and one sentence each), and a table per container: published ports with their reach, networks, and the containers it can reach. No graph and no export (they were replaced by the two graphs above). | M18 |
 | **Add host** | Dialog: pick a group → install command in a code block + copy | M2 |
 | **Transfers** | Upload a file → pick hosts & path → status per host | M4 |
-| **Uploads** (admin) | Table: uploaded · file (with size) · by · Delete. Delete asks for confirmation and names the file; a file a transfer is still using shows "In use" instead. | M5.5 |
+| **Publish** (sidebar for `can_upload`: admins and operators; D-107) | Title, description, and **+ Publish file** primary button (upload new file with progress bar or pick an existing upload, lifetime `Never` / `15m` / `1h` / `24h` / `7d`, optional note). Table: file (name, size, short `sha256`) · note · by (admin only) · status (`Active` / `Expires in …` / `Expired` / `Revoked`) · downloads · actions (**Commands**, **Revoke**, **Delete**). **Commands** dialog uses `commandBlock` for Linux/macOS (`curl`), Windows (PowerShell `Invoke-WebRequest` + `curl.exe` + `Get-FileHash`), Ansible (`ansible.builtin.get_url` with `checksum: sha256:…`), and raw URL. | M19 |
+| **Uploads** (admin) | Table: uploaded · file (with size) · by · Publish / Delete. Delete asks for confirmation and names the file; a file a transfer or active publish is still using shows "In use" instead. | M5.5 / M19 |
 | **Users / Groups** | Same table style + add/edit dialog | M2 |
 | **Audit log** | Table: time · user · host · action · detail, with a search filter | M2 |
 | **Login** | Centered 360px form on `--bg-app`: app name, username, password, primary button | M2 |

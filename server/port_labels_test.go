@@ -19,11 +19,11 @@ func putPortLabel(t *testing.T, w *permWorld, who, host, proto, port, label stri
 }
 
 // portLabelsOf is what a person is sent for the host: the labels in its JSON.
-func portLabelsOf(t *testing.T, w *permWorld, who, host string) []portLabel {
+func portLabelsOf(t *testing.T, w *permWorld, who, hostName string) []portLabel {
 	t.Helper()
 	var h host
-	if code := getJSON(t, w.clients[who], w.srv, "/api/hosts/"+w.hosts[host], &h); code != http.StatusOK {
-		t.Fatalf("%s reading %s: status = %d", who, host, code)
+	if code := getJSON(t, w.clients[who], w.srv, "/api/hosts/"+w.hosts[hostName], &h); code != http.StatusOK {
+		t.Fatalf("%s reading %s: status = %d", who, hostName, code)
 	}
 	return h.PortLabels
 }

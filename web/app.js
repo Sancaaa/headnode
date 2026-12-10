@@ -58,6 +58,7 @@ const ICON_MORE = 'M3 8h1.2M7.4 8h1.2M11.8 8h1.2';
 const ICON_TRANSFERS ='M5 2v12M2 5l3-3 3 3M11 14V2M8 11l3 3 3-3';
 const ICON_AUDIT ='M3.5 2.5h9v11h-9zM5.5 5.5h5M5.5 8h5M5.5 10.5h3';
 const ICON_UPLOADS = 'M4 2h5l3 3v9H4zM9 2v3h3';
+const ICON_PUBLISH = 'M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 0 1 4.5 9l1-1';
 const ICON_GROUPS ='M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2 13c.4-2 1.9-3 4-3s3.6 1 4 3M11 7a1.7 1.7 0 1 0 0-3.4M11.5 10c1.6.1 2.5 1 2.8 3';
 const ICON_PLAY = 'M5 3.5l7.5 4.5L5 12.5z';
 const ICON_STOP = 'M4.5 4.5h7v7h-7z';
@@ -1033,9 +1034,10 @@ function enrollResult(data) {
   ];
 }
 
-// A command in a code box, with its own Copy button.
-function commandBlock(command) {
-  const code = h('div', { class: 'code-block' }, command);
+// A command in a code box, with its own Copy button. A command of several lines
+// (the Publish snippets) passes multiline, so its line breaks are shown.
+function commandBlock(command, multiline = false) {
+  const code = h('div', { class: multiline ? 'code-block multiline' : 'code-block' }, command);
   const copy = button('Copy command', 'btn', async () => {
     try {
       await navigator.clipboard.writeText(command);
@@ -6879,6 +6881,8 @@ const AUDIT_LABELS = {
   service_unwatch: 'Service not watched any more',
   port_label_set: 'Port label set',
   port_label_delete: 'Port label removed',
+  file_publish: 'File published',
+  file_unpublish: 'File unpublished',
 };
 
 // What a session is called in the log. The server writes the same two actions
@@ -7016,10 +7020,14 @@ function renderUploads(files) {
         h('span', { class: 'name' }, file.name),
         h('div', { class: 'sub' }, formatBytes(file.size))),
       h('td', { class: 'sub' }, file.uploaded_by || 'Deleted user'),
-      h('td', { class: 'col-act' }, file.in_use
-        // The server refuses too: this only saves a click that would fail.
-        ? h('span', { class: 'sub', title: 'A transfer of this file is still running.' }, 'In use')
-        : button('Delete', 'link-button danger-text', () => deleteUploadDialog(file))))))));
+      h('td', { class: 'col-act' },
+        // Publish is a quick way to the Publish dialog with this upload already chosen (D-107).
+        button('Publish', 'link-button', () => publishDialog(file)),
+        ' ',
+        file.in_use
+          // The server refuses too: this only saves a click that would fail.
+          ? h('span', { class: 'sub', title: 'A transfer of this file is still running, or it has a public link that works.' }, 'In use')
+          : button('Delete', 'link-button danger-text', () => deleteUploadDialog(file))))))));
   return page;
 }
 
@@ -7030,6 +7038,222 @@ function deleteUploadDialog(file) {
       'Copies already sent to hosts are not touched, and past transfers stay in the list.',
     confirmLabel: 'Delete',
     onConfirm: () => api('DELETE', '/api/files/' + file.id),
+  });
+}
+
+// ----------------------------------------------------------------- Publish
+
+// Public download links for uploads (M19, D-107), for hosts that have no agent
+// yet. Whoever may upload sees their own links; an administrator sees all.
+const PUBLISH_LIFETIMES = [
+  ['24h', '24 hours'], ['1h', '1 hour'], ['15m', '15 minutes'], ['7d', '7 days'], ['never', 'Never'],
+];
+
+// "Expires in 3h 20m", or what became of the link.
+function publishStatus(p) {
+  if (p.status === 'revoked') return h('span', { class: 'sub', title: new Date(p.revoked_at).toLocaleString() }, 'Revoked');
+  if (p.status === 'expired') return h('span', { class: 'sub', title: new Date(p.expires_at).toLocaleString() }, 'Expired');
+  if (!p.expires_at) return h('span', {}, h('span', { class: 'dot' }), 'Active');
+  const left = Math.round((new Date(p.expires_at) - Date.now()) / 1000);
+  const text = left < 60 ? 'Expires in under a minute' : 'Expires in ' + formatDuration(left);
+  return h('span', { title: new Date(p.expires_at).toLocaleString() }, h('span', { class: 'dot' }), text);
+}
+
+function renderPublish(publishes) {
+  const add = button('+ Publish file', 'btn btn-primary', () => publishDialog(null));
+  const page = [
+    pageHead('Publish', 'Give a file a download link that needs no login, for a new host that has no agent yet. Only files you publish are reachable this way.', add),
+    h('div', { class: 'pill' }, count(publishes.length, 'link', 'links')),
+  ];
+  if (publishes.length === 0) {
+    page.push(h('div', { class: 'empty' }, 'No links yet. Use "Publish file" to make one.'));
+    return page;
+  }
+
+  const showBy = isAdmin();
+  page.push(h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'File'),
+      h('th', {}, 'Note'),
+      showBy ? h('th', {}, 'By') : null,
+      h('th', {}, 'Status'),
+      h('th', {}, 'Downloads'),
+      h('th', { class: 'col-act' }, ''))),
+    h('tbody', {}, publishes.map((p) => {
+      const active = p.status === 'active';
+      return h('tr', { class: 'static' },
+        h('td', {},
+          h('span', { class: 'name' }, p.name),
+          h('div', { class: 'sub' }, formatBytes(p.size) + ' · ', h('span', { class: 'mono', title: p.sha256 }, p.sha256.slice(0, 12)))),
+        h('td', { class: 'sub' }, p.note),
+        showBy ? h('td', { class: 'sub' }, p.created_by_name || 'Deleted user') : null,
+        h('td', {}, publishStatus(p)),
+        h('td', { class: 'sub' }, String(p.downloads)),
+        h('td', { class: 'col-act' },
+          active ? button('Commands', 'link-button', () => publishCommandsDialog(p)) : null,
+          ' ',
+          active
+            ? button('Revoke', 'link-button danger-text', () => revokePublishDialog(p))
+            : button('Delete', 'link-button danger-text', () => deletePublishDialog(p))));
+    }))));
+  return page;
+}
+
+function revokePublishDialog(p) {
+  confirmDialog({
+    title: 'Revoke link',
+    message: 'Stop "' + p.name + '" from being downloaded with this link? The link stops working at once. ' +
+      'Copies that were already downloaded are not touched.',
+    confirmLabel: 'Revoke',
+    onConfirm: () => api('POST', '/api/publishes/' + p.id + '/revoke'),
+  });
+}
+
+function deletePublishDialog(p) {
+  confirmDialog({
+    title: 'Delete link',
+    message: 'Remove the record of this ' + p.status + ' link for "' + p.name + '"? The file itself stays on the server.',
+    confirmLabel: 'Delete',
+    onConfirm: () => api('DELETE', '/api/publishes/' + p.id),
+  });
+}
+
+// Quotes for a POSIX shell: inside single quotes only the quote itself needs care.
+const shQuote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+// And for PowerShell, where a single quote inside single quotes is doubled.
+const psQuote = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+
+// The copy-paste commands for one link. The file name and the URL come from the
+// server and the name is chosen by whoever uploaded, so everything is quoted for
+// the shell it will be pasted into.
+function publishCommands(p) {
+  const linux = [
+    'curl -fsSL -o ' + shQuote(p.name) + ' ' + shQuote(p.url),
+    'echo ' + shQuote(p.sha256 + '  ' + p.name) + ' | sha256sum -c -',
+    'sudo install -m 0755 ' + shQuote(p.name) + ' ' + shQuote('/usr/local/bin/' + p.name),
+  ].join('\n');
+  const windows = [
+    'Invoke-WebRequest -Uri ' + psQuote(p.url) + ' -OutFile ' + psQuote(p.name),
+    '# or with curl.exe:',
+    '# curl.exe -fsSL -o ' + psQuote(p.name) + ' ' + psQuote(p.url),
+    "if ((Get-FileHash -Algorithm SHA256 " + psQuote(p.name) + ").Hash -ieq " + psQuote(p.sha256) + ") { 'checksum OK' } else { 'CHECKSUM MISMATCH' }",
+  ].join('\n');
+  // JSON strings are valid YAML double-quoted strings, whatever the name holds.
+  const ansible = [
+    '- name: Download ' + JSON.stringify(p.name),
+    '  ansible.builtin.get_url:',
+    '    url: ' + JSON.stringify(p.url),
+    '    dest: ' + JSON.stringify('/usr/local/bin/' + p.name),
+    '    mode: "0755"',
+    '    checksum: ' + JSON.stringify('sha256:' + p.sha256),
+  ].join('\n');
+  return { linux, windows, ansible };
+}
+
+// The snippets for one link, as nodes: used by the Commands dialog and right
+// after a file is published.
+function publishCommandNodes(p) {
+  const c = publishCommands(p);
+  return [
+    p.expires_at
+      ? h('p', { class: 'sub' }, 'This link works until ' + new Date(p.expires_at).toLocaleString() + ', or until you revoke it.')
+      : h('p', { class: 'sub' }, 'This link has no end date: it works until you revoke it.'),
+    h('div', { class: 'publish-section' }, 'Linux / macOS'),
+    commandBlock(c.linux, true),
+    h('div', { class: 'publish-section' }, 'Windows (PowerShell)'),
+    commandBlock(c.windows, true),
+    h('div', { class: 'publish-section' }, 'Ansible'),
+    commandBlock(c.ansible, true),
+    h('div', { class: 'publish-section' }, 'URL only'),
+    commandBlock(p.url),
+  ];
+}
+
+function publishCommandsDialog(p) {
+  openDialog({
+    title: 'Commands for ' + p.name,
+    wide: true,
+    fields: publishCommandNodes(p),
+    submitLabel: 'Close',
+    cancelLabel: null,
+    onSubmit: async () => null,
+  });
+}
+
+// Publish a file: upload a new one or pick one already on the server (D-107).
+// `preselected` is an upload from the Uploads page, or null.
+async function publishDialog(preselected) {
+  let uploads = [];
+  if (!preselected) {
+    // An administrator may publish any upload, everyone else only their own.
+    const list = await loadList(isAdmin() ? '/api/files' : '/api/files/mine');
+    if (list === null) return;
+    uploads = list;
+  }
+
+  const source = h('select', { class: 'input', name: 'source', 'aria-label': 'File' },
+    h('option', { value: 'new' }, 'Upload a new file'),
+    uploads.length > 0 ? h('option', { value: 'existing' }, 'Use a file already on the server') : null);
+  const file = h('input', { class: 'input', type: 'file', name: 'file' });
+  const fileField = field('File', file);
+  const existing = h('select', { class: 'input', name: 'existing', 'aria-label': 'Upload' },
+    uploads.map((f) => h('option', { value: f.id }, f.name + ' (' + formatBytes(f.size) + ')')));
+  const existingField = field('Upload', existing);
+  existingField.hidden = true;
+  source.addEventListener('change', () => {
+    const isNew = source.value === 'new';
+    fileField.hidden = !isNew;
+    existingField.hidden = isNew;
+  });
+  const lifetime = h('select', { class: 'input', name: 'expires_in', 'aria-label': 'Link lifetime' },
+    PUBLISH_LIFETIMES.map(([value, label]) => h('option', { value }, label)));
+  const note = h('input', { class: 'input', name: 'note', maxlength: '100', autocomplete: 'off', placeholder: 'Optional, for your own reference' });
+  const status = h('div', { class: 'sub' });
+  const progress = h('progress', { class: 'publish-progress', max: '1', value: '0' });
+  progress.hidden = true;
+
+  // If the upload worked but the publish did not, pressing Publish again must not
+  // upload the same file twice.
+  let uploadedId = null;
+
+  const choice = preselected
+    ? h('div', { class: 'field' }, h('span', {}, 'File'), h('span', { class: 'name' }, preselected.name),
+      h('div', { class: 'sub' }, formatBytes(preselected.size)))
+    : [field('Source', source), fileField, existingField];
+
+  openDialog({
+    title: 'Publish a file',
+    fields: [
+      h('p', { class: 'sub' }, 'Anyone who has the link can download this file without logging in, until the link ends. Other uploads stay private.'),
+      choice,
+      field('The link works for', lifetime),
+      field('Note', note),
+      progress,
+      status,
+    ],
+    submitLabel: 'Publish',
+    onSubmit: async () => {
+      let fileId = preselected ? preselected.id : null;
+      if (!fileId && source.value === 'existing') fileId = existing.value;
+      if (!fileId) fileId = uploadedId;
+      if (!fileId) {
+        if (file.files.length === 0) return 'Choose a file to publish.';
+        progress.hidden = false;
+        status.textContent = 'Uploading to the server… 0%';
+        const stored = await uploadFile(file.files[0], (fraction) => {
+          progress.value = fraction;
+          status.textContent = 'Uploading to the server… ' + Math.round(fraction * 100) + '%';
+        });
+        progress.hidden = true;
+        status.textContent = '';
+        if (!stored.ok) return errorText(stored);
+        fileId = uploadedId = stored.data.id;
+      }
+      const made = await api('POST', '/api/publishes', { file_id: fileId, expires_in: lifetime.value, note: note.value.trim() });
+      if (!made.ok) return errorText(made) + (uploadedId ? ' The file is on the server: press Publish to try again.' : '');
+      location.hash = '#/publish'; // when started from the Uploads page
+      return [h('p', {}, 'Published. Copy a command for the host that needs the file:'), ...publishCommandNodes(made.data)];
+    },
   });
 }
 
@@ -7413,6 +7637,8 @@ function renderNav() {
   ];
   // Not an admin page: anyone who may send files has something to do here.
   if (me && me.can_upload) items.push(link('#/transfers', 'Transfers', ICON_TRANSFERS));
+  // Publish (M19, D-107): the same people, since it makes links for their own uploads.
+  if (me && me.can_upload) items.push(link('#/publish', 'Publish', ICON_PUBLISH));
   // The other dashboards, as an admin set them in Settings (D-90): other apps, so a new tab.
   // The badge is each dashboard's own Special Node (otherDashboard OD-35, D-94), not a generic icon.
   const others = [['Infra-node', me && me.infra_url, '/infra-node-sole.svg'], ['Orchestra-node', me && me.orchestra_url, '/orchestra-node-sole.svg'], ['Factory-node', me && me.factory_url, '/factory-node-sole.svg']]
@@ -7552,6 +7778,7 @@ const routes = [
   { pattern: /^#\/audit$/, url: () => '/api/audit?limit=' + AUDIT_PAGE_SIZE, render: renderAudit, nav: '#/audit', title: 'Audit log' },
   { pattern: /^#\/transfers\/(t_[0-9a-f]+)$/, url: (m) => '/api/transfers/' + m[1], render: renderTransfer, nav: '#/transfers', title: 'Transfer' },
   { pattern: /^#\/transfers$/, url: () => '/api/transfers', render: renderTransfers, nav: '#/transfers', title: 'Transfers' },
+  { pattern: /^#\/publish$/, url: () => '/api/publishes', render: renderPublish, nav: '#/publish', title: 'Publish' },
 ];
 
 function currentRoute() {

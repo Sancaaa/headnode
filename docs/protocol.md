@@ -25,7 +25,11 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `POST` | `/api/hosts/{id}/pull` | `{path}` → copy a file from a host to the server's uploads → `{id, name, size, sha256}` | M5.5 |
 | `POST` | `/api/files` | Multipart upload → `{id, name, size, sha256}` | M4 |
 | `GET` | `/api/files` | Every upload on the server, newest first (admin) | M5.5 |
+| `GET` | `/api/files/mine` | Caller's own uploads (or all for an admin), newest first (`can_upload`) | M19 |
 | `DELETE` | `/api/files/{id}` | Delete an upload and, if nothing else uses it, its file on disk (admin) | M5.5 |
+| `GET`, `POST` | `/api/publishes` | List active/past publish links / publish an uploaded file (`can_upload`) | M19 |
+| `POST` | `/api/publishes/{id}/revoke` | Revoke an active publish link (`can_upload`, creator or admin) | M19 |
+| `DELETE` | `/api/publishes/{id}` | Remove a revoked or expired publish record (`can_upload`, creator or admin) | M19 |
 | `POST` | `/api/transfers` | `{file_id, agent_ids[], dest_path, mode}` → the transfer, with a status per host | M4 |
 | `GET` | `/api/transfers` | The user's transfers, newest first (an admin sees everyone's, at most 50) | M4 |
 | `GET` | `/api/transfers/{id}` | Status per agent: `pending` / `ok` / `error` | M4 |
@@ -125,7 +129,7 @@ Roles (architecture.md §6): an `operator` can view, use shells and tunnels, rea
 - The log stores ids, because it must outlive the users and hosts it mentions. `username` and `host_name` are looked up when the log is read, and are `null` when the user or host no longer exists, or never applied (a failed login has no user, an enroll has no user, a login has no host).
 - `detail` is free text for people, and can contain text that came from an agent (a hostname). Clients must show it as text.
 
-Actions written so far: `login`, `login_failed`, `logout`, `totp_enabled`, `totp_reset`, `user_totp_reset`, `password_change`, `password_reset`, `display_name_set`, `session_revoke`, `sessions_revoke_others`, `user_disable`, `user_enable`, `admin_grant`, `admin_revoke`, `user_create`, `group_create`, `member_set`, `member_remove`, `agent_enroll`, `token_create`, `host_rename`, `host_move`, `host_delete`, `session_open`, `session_close`, `vnc_on`, `vnc_off`, `file_download`, `file_upload`, `upload_delete`, `file_mkdir`, `file_rename`, `file_copy`, `file_chmod`, `file_write`, `file_delete`, `transfer_start`, `transfer_result`, `docker_start`, `docker_stop`, `docker_restart`, `docker_remove`, `docker_remove_image`, `docker_prune`, `docker_stack`, `port_label_set`, `port_label_delete`. A failed login records the address only, never the username, password, TOTP secret, or TOTP code that was typed.
+Actions written so far: `login`, `login_failed`, `logout`, `totp_enabled`, `totp_reset`, `user_totp_reset`, `password_change`, `password_reset`, `display_name_set`, `session_revoke`, `sessions_revoke_others`, `user_disable`, `user_enable`, `admin_grant`, `admin_revoke`, `user_create`, `group_create`, `member_set`, `member_remove`, `agent_enroll`, `token_create`, `host_rename`, `host_move`, `host_delete`, `session_open`, `session_close`, `vnc_on`, `vnc_off`, `file_download`, `file_upload`, `upload_delete`, `file_publish`, `file_unpublish`, `file_mkdir`, `file_rename`, `file_copy`, `file_chmod`, `file_write`, `file_delete`, `transfer_start`, `transfer_result`, `docker_start`, `docker_stop`, `docker_restart`, `docker_remove`, `docker_remove_image`, `docker_prune`, `docker_stack`, `port_label_set`, `port_label_delete`. A failed login records the address only, never the username, password, TOTP secret, or TOTP code that was typed.
 
 #### Uploading and sending files (M4)
 
@@ -272,6 +276,8 @@ A resolved alert is `[RESOLVED] …`. Messages wait in a queue (256) and go one 
 ```
 `uploaded_by` is `null` if that user has been deleted. `in_use` is true while a transfer of the file is still waiting for a host.
 
+**`GET /api/files/mine`** (M19, D-107): allowed for an admin and for anyone who is an operator in at least one group (`can_upload`, `403` otherwise). Returns the same shape as `GET /api/files` (newest first, at most 500), scoped to uploads where `uploaded_by` is the caller (or all uploads for an administrator), so operators can pick one of their own uploads in the Publish dialog while `GET /api/files` remains admin-only.
+
 **`DELETE /api/files/{id}`** (admin only, and Origin-checked like every change) deletes one upload. The same bytes uploaded twice are two uploads that share one file on disk (`data/files/<sha256>`), so the file on disk is removed only when no other upload still points at it. Past transfers of it stay in the transfer list.
 
 | Status | When |
@@ -279,10 +285,27 @@ A resolved alert is `[RESOLVED] …`. Messages wait in a queue (256) and go one 
 | 204 | Deleted. The audit log has `upload_delete`, with the file name, the first 12 characters of its hash, and `blob=removed` or `blob=kept (another upload uses it)`. |
 | 403 | Not an admin, or a missing/foreign `Origin`. |
 | 404 | No such upload. |
-| 409 | A transfer of this file is still waiting for a host (`{"error":"this file is being sent to a host right now: …"}`). Delete it after the transfer finishes. A transfer that has been unanswered for more than an hour no longer blocks. |
+| 409 | A transfer of this file is still waiting for a host (`{"error":"this file is being sent to a host right now: …"}`) **or** an active publish link references it (M19, D-107). Delete it after the transfer finishes and any active publish is revoked or expires. A transfer that has been unanswered for more than an hour no longer blocks. |
 | 500 | The row was removed but the file could not be deleted from disk. The server log says why. |
 
 Status is kept in the server's memory (D-03) for 24 hours. A host whose control connection drops while its transfer is pending is marked `error` with `"the host disconnected before it reported a result"`, since it can no longer report. The file may in fact have arrived. The audit log has `file_upload`, `transfer_start` (once, with the file, the first 12 characters of its hash, the destination and the number of hosts) and `transfer_result` (once per host).
+
+#### Publishing files (M19, D-107)
+Allowed for anyone who may upload (`can_upload`: global administrators and operators in at least one group; `403` for viewers). Operators see, create from, and revoke only their own uploads and publishes; administrators see and manage all.
+
+A publish object:
+```json
+{"id":"p_8a4c…","file_id":"f_5a1c…","name":"mybin","size":15728640,"sha256":"9f86d081…",
+ "note":"infra bootstrap","token":"<64 hex characters>","url":"https://headnode.example.com/pub/<token>/mybin",
+ "created_by":2,"created_by_name":"alice","created_at":"2026-12-10T15:00:00Z",
+ "expires_at":"2026-12-11T15:00:00Z","revoked_at":null,"downloads":3,"status":"active"}
+```
+- `status` is computed by the server: `"revoked"` when `revoked_at` is set, `"expired"` when `expires_at` is in the past, otherwise `"active"`. `expires_at` is `null` for `"never"`. `url` is built from `serverURL(r)` (with the same `Host` / `X-Forwarded-Proto` rules as `install.sh`).
+
+- **`GET /api/publishes`** → JSON array (`[]` when empty), newest first (at most 500): the caller's own publishes, or everyone's for an admin.
+- **`POST /api/publishes`** `{"file_id":"f_…","expires_in":"24h","note":"…"}` → `201` + the publish object. `expires_in` is `"15m"`, `"1h"`, `"24h"`, `"7d"`, or `"never"` (default `"never"`). `note` is optional (trimmed, ≤ 100 characters, no control characters). `400` for an unknown `expires_in` or bad `note`; `403` without `can_upload`; `404` when `file_id` does not exist or belongs to another user (for a non-admin); `503` if `filesDir` is disabled. Generates a 256-bit random hex token and audits `file_publish` (`file=<name> sha256=<prefix> expires=<expires_in>` — never the token).
+- **`POST /api/publishes/{id}/revoke`** → `200` + the updated publish object (`status: "revoked"`). Creator or admin only (`404` if unknown or owned by another non-admin). `409` if already revoked. Audits `file_unpublish`.
+- **`DELETE /api/publishes/{id}`** → `204`. Creator or admin only (`404` if unknown or owned by another non-admin). Removes a `"revoked"` or `"expired"` publish record; refuses with `409` while `"active"` (revoke it first).
 
 #### Starting and stopping a host's VNC server (D-51)
 
@@ -432,6 +455,20 @@ The server reads them from the folder given with `headnode -agents DIR` (default
 **`GET /download/VERSION`** (M10, D-67): that file, as `text/plain`, with no login (like the programs, it holds nothing secret): a version such as `0.11.0`. It is the one other name this endpoint serves. `404` if the server has no agents folder or no `VERSION` in it. The agent's `update` command reads it to see whether a newer program is on offer, and the Hosts page's "update available" comes from the same file (`update_available` in the host object, §1).
 
 **The agent's own commands for this (D-67).** `headnode-agent version` prints the agent's version and nothing else. `headnode-agent update [-force]` replaces the installed program with the one on the server named in `agent.json` (see D-67 for the steps): on Linux it needs root, and `install.sh` makes `/usr/local/bin/headnode` a link to the agent, so `sudo headnode update` works; on Windows it needs an administrator and is started by the tray icon's **Update headnode…**.
+
+#### `GET /pub/{token}` and `GET /pub/{token}/{name}` (M19, D-107)
+
+Serves one published upload (`data/files/<sha256>`) without login or cookies, so fresh hosts can fetch binaries or bootstrap files with `curl`, `Invoke-WebRequest`, or `ansible.builtin.get_url` before `headnode-agent` is installed. `{name}` is optional/cosmetic so URLs end with the filename for `curl -O` and readable scripts.
+
+- Repeated failed lookups per client IP are rate-limited (`429` with `Retry-After`) to slow token guessing.
+- Unknown, revoked, and expired tokens all answer `404 {"error":"file not found"}` without distinguishing the reason.
+- On a valid active token: atomically increments `downloads`, sets `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename="<name>"`, `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store`, and serves the blob with `http.ServeContent` (`Content-Length` and `Range` supported).
+
+| Status | When |
+|---|---|
+| 200 / 206 | The published file (or requested byte range). |
+| 404 | Unknown, revoked, or expired token (or missing `filesDir`). |
+| 429 | Too many invalid token attempts from this IP address. |
 
 #### `POST /agent/enroll`
 

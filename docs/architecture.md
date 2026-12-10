@@ -94,10 +94,10 @@ Relay rules:
 
 **A tunnel between two hosts (M14, D-77)** is the source host's `listen`, and for each connection an `rconn` on the source paired with an ordinary `tunnel` on the destination, joined by the relay (which never reads the bytes, D-27). The server stores the tunnels, brings them up and plays the client side of the two internal sessions itself. A person at either host can close all of them without the dashboard (tray icon on Windows, `sudo headnode tunnels stop` on Linux): the agent closes its listeners and sends the control message `tunnel_stop`, and the server then keeps every tunnel of that host down until someone enables it in the dashboard (D-78).
 
-**Uploads and bulk sends** deliberately do **not** go through sessions (`D-03`):
+**Uploads, bulk sends, and publishing** deliberately do **not** go through sessions (`D-03`, `D-107`):
 1. The browser uploads the file to the server (`POST /api/files`). The server stores it at `data/files/<sha256>`.
-2. The user picks target hosts and a path. The server sends `fetch` to each agent over its control connection.
-3. Each agent downloads `GET /agent/files/<id>` with its own credentials, saves it to the target path, and reports the result.
+2. For managed hosts (**Transfers**), the user picks target hosts and a path. The server sends `fetch` to each agent over its control connection, and each agent downloads `GET /agent/files/<id>` with its own credentials, saves it to the target path, and reports the result.
+3. For fresh or un-enrolled hosts (**Publish**, M19, D-107), a user with upload permission (`canUpload`) generates a scoped public link (`GET /pub/<token>/<name>`) with an optional expiry and copyable `curl` / PowerShell / Ansible commands. Unpublished uploads remain private.
 
 So uploading to 1 host and to 50 hosts uses the **same** code path.
 
@@ -132,6 +132,7 @@ agents         id, group_id, name, secret_hash, hostname, os, arch, version,
 enroll_tokens  token_hash, group_id, expires_at, created_by
 web_sessions   token_hash, user_id, expires_at     -- login cookie
 files          id, name, size, sha256, uploaded_by, created_at
+published_files id, file_id, token, name, note, created_by, created_at, expires_at, revoked_at, downloads
 audit_log      id, at, user_id, agent_id, action, detail
 tunnels        id, created_by, src_agent_id, src_port, dst_agent_id, dst_port,
                state, reason, note, expires_at, created_at   -- state: 'enabled' | 'stopped_at_host' | 'disabled'
@@ -202,6 +203,7 @@ server/                     one package, split by FILE:
   sessions.go               session table, open/attach handlers
   relay.go                  copies messages between two WebSockets
   upload.go                 upload to the server, serve a file to an agent
+  publish.go                opt-in public publish links (/pub/{token}) with TTL and revoke (M19, D-107)
   transfers.go              bulk send: status per host, fetch results
   download.go               stream a file from a host to the browser
   db.go, schema.sql         SQLite access

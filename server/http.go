@@ -36,6 +36,7 @@ type Server struct {
 	telegram    *telegram      // the bot the alerts are sent with (M15, D-88)
 	loginLimit  *loginLimiter  // slows down password guessing
 	enrollLimit *loginLimiter  // slows down enroll-token guessing without sharing loginLimit's table
+	pubLimit    *loginLimiter  // slows down guessing of /pub/{token} links (M19, D-107)
 	// passwordChecks has room for as many logins as may run bcrypt at once (D-61).
 	passwordChecks chan struct{}
 	filesDir       string           // where uploaded files are stored; "" = uploads are off
@@ -58,6 +59,7 @@ func New(db *sql.DB) *Server {
 		transfers:   newTransferTable(),
 		loginLimit:  newLoginLimiter(),
 		enrollLimit: newLoginLimiter(),
+		pubLimit:    newLoginLimiter(),
 		// 4: a small VPS has one or two cores, and a person logging in never notices
 		// waiting behind three others for 50 ms each.
 		passwordChecks: make(chan struct{}, 4),
@@ -130,6 +132,13 @@ func (s *Server) Handler() http.Handler {
 	// Looking at every upload and deleting one are admin matters (D-38).
 	api.HandleFunc("GET /api/files", s.adminOnly(s.handleListFiles))
 	api.HandleFunc("DELETE /api/files/{id}", s.adminOnly(s.handleDeleteFile))
+	// Publish (M19, D-107): not admin-only, anyone who may upload may publish their own
+	// uploads. Each handler checks that (canUpload) and whose publish it is.
+	api.HandleFunc("GET /api/files/mine", s.handleListMyFiles)
+	api.HandleFunc("GET /api/publishes", s.handleListPublishes)
+	api.HandleFunc("POST /api/publishes", s.handleCreatePublish)
+	api.HandleFunc("POST /api/publishes/{id}/revoke", s.handleRevokePublish)
+	api.HandleFunc("DELETE /api/publishes/{id}", s.handleDeletePublish)
 	api.HandleFunc("POST /api/transfers", s.handleCreateTransfer)
 	api.HandleFunc("GET /api/transfers", s.handleListTransfers)
 	api.HandleFunc("GET /api/transfers/{id}", s.handleGetTransfer)
@@ -188,6 +197,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /agent/files/{id}", s.handleAgentFile)
 	// The agent program, for the install command. Public on purpose (see the handler).
 	mux.HandleFunc("GET /download/{name}", s.handleAgentBinary)
+	// A published upload (M19, D-107). Public on purpose: the token in the URL is the
+	// credential, and it only exists because someone published that one file.
+	mux.HandleFunc("GET /pub/{token}", s.handlePublicFile)
+	mux.HandleFunc("GET /pub/{token}/{name}", s.handlePublicFile)
 	mux.HandleFunc("GET /install.sh", s.handleInstallScript)
 	mux.HandleFunc("GET /install.ps1", s.handleInstallScriptWindows)
 	mux.HandleFunc("POST /api/login", s.handleLogin)

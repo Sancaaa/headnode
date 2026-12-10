@@ -144,6 +144,26 @@ var migrations = []string{
 		updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
 		PRIMARY KEY (agent_id, proto, port)
 	)`,
+
+	// M19 (D-107): a link that makes one upload downloadable without a login. The token is
+	// kept as it is, not hashed (unlike a session): the page has to show the link again later.
+	// file_id and created_by have no FOREIGN KEY, like uploaded_by in files: deleting an
+	// upload removes its publishes by hand, and a deleted user's publishes stay and can be
+	// revoked by an admin. expires_at NULL means "never".
+	`CREATE TABLE published_files (
+		id         TEXT PRIMARY KEY,
+		file_id    TEXT NOT NULL,
+		token      TEXT NOT NULL UNIQUE,
+		name       TEXT NOT NULL,
+		note       TEXT NOT NULL DEFAULT '',
+		created_by INTEGER NOT NULL,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER,
+		revoked_at INTEGER,
+		downloads  INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX idx_published_files_file_id ON published_files(file_id);
+	CREATE INDEX idx_published_files_created_by ON published_files(created_by)`,
 }
 
 // migrate brings the database up to date. It runs every time the server (or a

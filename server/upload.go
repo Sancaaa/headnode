@@ -311,19 +311,59 @@ type fileView struct {
 // newest first. Uploads were not listed anywhere before: a person only saw the
 // transfers they made from them.
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(
-		`SELECT f.id, f.name, f.size, f.created_at, u.username
+	s.writeFileList(w, 0)
+}
+
+// handleListMyFiles is GET /api/files/mine (M19, D-107): the uploads the caller
+// made, or all of them for an admin. It exists so an operator can pick one of
+// their own uploads to publish while the full list stays admin-only.
+func (s *Server) handleListMyFiles(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r)
+	allowed, err := s.canUpload(u)
+	if err != nil {
+		internalError(w, "check permission", err)
+		return
+	}
+	if !allowed {
+		writeError(w, http.StatusForbidden, "you do not have permission to upload files")
+		return
+	}
+	if u.IsAdmin {
+		s.writeFileList(w, 0)
+		return
+	}
+	s.writeFileList(w, u.ID)
+}
+
+// writeFileList answers with uploads, newest first: all of them when onlyUser
+// is 0, otherwise the ones that user uploaded. (User ids start at 1.)
+func (s *Server) writeFileList(w http.ResponseWriter, onlyUser int64) {
+	// Asked before the listing query is open: the database has one connection, so a
+	// second query while rows are still being read would wait for ever.
+	published, err := s.activePublishedFiles()
+	if err != nil {
+		internalError(w, "list published files", err)
+		return
+	}
+	inUse := s.transfers.filesInUse()
+
+	query := `SELECT f.id, f.name, f.size, f.created_at, u.username
 		 FROM files f
-		 LEFT JOIN users u ON u.id = f.uploaded_by
-		 ORDER BY f.created_at DESC, f.rowid DESC
-		 LIMIT ?`, maxListedFiles)
+		 LEFT JOIN users u ON u.id = f.uploaded_by`
+	var args []any
+	if onlyUser != 0 {
+		query += ` WHERE f.uploaded_by = ?`
+		args = append(args, onlyUser)
+	}
+	query += ` ORDER BY f.created_at DESC, f.rowid DESC LIMIT ?`
+	args = append(args, maxListedFiles)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		internalError(w, "list files", err)
 		return
 	}
 	defer rows.Close()
 
-	inUse := s.transfers.filesInUse()
 	files := []fileView{} // not nil, so "no uploads" is [] and not null
 	for rows.Next() {
 		var f fileView
@@ -337,7 +377,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		if username.Valid {
 			f.UploadedBy = &username.String
 		}
-		f.InUse = inUse[f.ID]
+		f.InUse = inUse[f.ID] || published[f.ID]
 		files = append(files, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -379,6 +419,23 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A file with a public link that still works is being handed out (D-107). Revoke the
+	// link first, so taking a file away is never a surprise to the one who published it.
+	published, err := s.activePublishedFiles()
+	if err != nil {
+		internalError(w, "check publishes", err)
+		return
+	}
+	if published[id] {
+		writeError(w, http.StatusConflict, "this file has an active public link: revoke it on the Publish page, then delete the file")
+		return
+	}
+
+	// Links that are revoked or expired go with the file: they point at nothing now.
+	if _, err := s.db.Exec(`DELETE FROM published_files WHERE file_id = ?`, id); err != nil {
+		internalError(w, "delete publishes of file", err)
+		return
+	}
 	if _, err := s.db.Exec(`DELETE FROM files WHERE id = ?`, id); err != nil {
 		internalError(w, "delete file", err)
 		return

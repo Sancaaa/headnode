@@ -503,6 +503,10 @@ select.input { padding-right: 8px; }
   background: var(--bg-app); border-radius: var(--radius);
   font-family: var(--mono); font-size: 13px; word-break: break-all;
 }
+/* Publish snippets (M19): several lines, each line break kept. */
+.code-block.multiline { white-space: pre-wrap; }
+.publish-progress { width: 100%; margin-top: 8px; }
+.publish-section { margin: 16px 0 4px; font-weight: 500; }
 
 /* the Docker tab (M12, D-70): plain tables without boxes, like the rest */
 .docker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
