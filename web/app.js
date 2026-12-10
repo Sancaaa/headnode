@@ -7127,24 +7127,23 @@ const psQuote = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 // server and the name is chosen by whoever uploaded, so everything is quoted for
 // the shell it will be pasted into.
 function publishCommands(p) {
-  const linux = [
-    'curl -fsSL -o ' + shQuote(p.name) + ' ' + shQuote(p.url),
-    'echo ' + shQuote(p.sha256 + '  ' + p.name) + ' | sha256sum -c -',
-    'sudo install -m 0755 ' + shQuote(p.name) + ' ' + shQuote('/usr/local/bin/' + p.name),
-  ].join('\n');
+  // The file is saved in the current directory, under its own name. The check runs only if
+  // the download worked (&&), and prints "<name>: OK" or "FAILED".
+  const linux = 'curl -fsSL ' + shQuote(p.url) + ' -o ' + shQuote(p.name) + ' &&\n' +
+    'echo ' + shQuote(p.sha256 + '  ' + p.name) + ' | sha256sum -c';
   const windows = [
     'Invoke-WebRequest -Uri ' + psQuote(p.url) + ' -OutFile ' + psQuote(p.name),
     '# or with curl.exe:',
-    '# curl.exe -fsSL -o ' + psQuote(p.name) + ' ' + psQuote(p.url),
+    '# curl.exe -fsSL ' + psQuote(p.url) + ' -o ' + psQuote(p.name),
     "if ((Get-FileHash -Algorithm SHA256 " + psQuote(p.name) + ").Hash -ieq " + psQuote(p.sha256) + ") { 'checksum OK' } else { 'CHECKSUM MISMATCH' }",
   ].join('\n');
-  // JSON strings are valid YAML double-quoted strings, whatever the name holds.
+  // JSON strings are valid YAML double-quoted strings, whatever the name holds. A relative
+  // dest is the remote user's current directory (their home, over SSH).
   const ansible = [
     '- name: Download ' + JSON.stringify(p.name),
     '  ansible.builtin.get_url:',
     '    url: ' + JSON.stringify(p.url),
-    '    dest: ' + JSON.stringify('/usr/local/bin/' + p.name),
-    '    mode: "0755"',
+    '    dest: ' + JSON.stringify('./' + p.name),
     '    checksum: ' + JSON.stringify('sha256:' + p.sha256),
   ].join('\n');
   return { linux, windows, ansible };
