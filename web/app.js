@@ -6723,14 +6723,43 @@ function addGroupDialog() {
   });
 }
 
+function renameGroupDialog(group) {
+  const name = h('input', { class: 'input', name: 'name', value: group.name, autocomplete: 'off', required: '', maxlength: '64' });
+  openDialog({
+    title: 'Rename group',
+    fields: [field('Name', name)],
+    submitLabel: 'Rename',
+    onSubmit: async () => {
+      const result = await api('PATCH', '/api/groups/' + group.id, { name: name.value });
+      return result.ok ? null : errorText(result);
+    },
+  });
+}
+
+function deleteGroupDialog(group) {
+  confirmDialog({
+    title: 'Delete group',
+    message: 'Delete "' + group.name + '"? Its members are removed and its hosts become ungrouped, ' +
+      'so only administrators can see them. This cannot be undone.',
+    confirmLabel: 'Delete group',
+    onConfirm: async () => {
+      const result = await api('DELETE', '/api/groups/' + group.id);
+      if (result.ok) location.hash = '#/groups'; // the page it was on no longer exists
+      return result;
+    },
+  });
+}
+
 function renderGroup(group) {
   document.title = group.name + ' · headnode';
   const page = [
     h('a', { class: 'back', href: '#/groups' }, '← Groups'),
     pageHead(group.name,
       count(group.member_count, 'member', 'members') + ', ' + count(group.host_count, 'host', 'hosts') + '.',
+      button('Rename', 'btn', () => renameGroupDialog(group)),
       button('Add host', 'btn', () => addHostToGroup(group)),
-      button('Add member', 'btn btn-primary', () => addMemberDialog(group))),
+      button('Add member', 'btn btn-primary', () => addMemberDialog(group)),
+      button('Delete', 'btn danger-text', () => deleteGroupDialog(group))),
   ];
 
   page.push(h('h2', {}, 'Hosts'));
@@ -6817,6 +6846,8 @@ const AUDIT_LABELS = {
   logout: 'Logout',
   user_create: 'User created',
   group_create: 'Group created',
+  group_rename: 'Group renamed',
+  group_delete: 'Group deleted',
   member_set: 'Member added or changed',
   member_remove: 'Member removed',
   agent_enroll: 'Host enrolled',

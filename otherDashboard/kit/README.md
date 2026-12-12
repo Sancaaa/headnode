@@ -1,6 +1,6 @@
 # kit: one reference copy of the shared code (OD-36)
 
-`infra-node`, `factory-node` and `orchestra-node` are separate Go modules that share a lot of code, copied
+`infra-node`, `workflow-node` (was `factory-node`, OD-50) and `orchestra-node` are separate Go modules that share a lot of code, copied
 on purpose (OD-04, OD-28). Copies drift. The kit holds **one reference copy** of what they share, and
 `kitcheck` says where a tool differs from it, and can copy it back in.
 

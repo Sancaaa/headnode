@@ -53,6 +53,8 @@ All API responses are JSON. Errors use the shape `{"error": "message"}` with a m
 | `GET`, `POST` | `/api/groups` | List / create groups (admin) | M2 |
 | `GET`, `POST` | `/api/users` | List / create users (admin) | M2 |
 | `GET` | `/api/groups/{id}` | One group with its members (admin) | M2 |
+| `PATCH` | `/api/groups/{id}` | `{name}`: rename a group (admin) | M2 |
+| `DELETE` | `/api/groups/{id}` | Delete a group (admin) | M2 |
 | `PUT` | `/api/groups/{id}/members/{user_id}` | `{role}`: add a member or change their role (admin) | M2 |
 | `DELETE` | `/api/groups/{id}/members/{user_id}` | Remove a member (admin) | M2 |
 | `POST` | `/api/enroll-tokens` | `{group_id}` → `{token, expires_at, group_id, group_name, install_command}` (admin) | M2 |
@@ -111,6 +113,8 @@ Every route here answers `403 {"error":"admin only"}` to a logged-in non-admin.
 | `GET /api/groups` | `[{"id":1,"name":"Office","member_count":2,"host_count":3}]` |
 | `POST /api/groups` `{"name"}` | `201 {"id":1,"name":"Office","member_count":0,"host_count":0}`. `400` if the name is empty, longer than 64 characters or has control characters. `409` if it exists (case-insensitive). |
 | `GET /api/groups/{id}` | The group plus `"members":[{"user_id":2,"username":"alice","role":"operator"}]` and `"hosts":[…]`, the hosts in the group as full host objects (the same shape as `GET /api/hosts`). Both lists are `[]` when empty. `404` if it does not exist. |
+| `PATCH /api/groups/{id}` `{"name"}` | `204`. The same name checks as `POST /api/groups`: `400` for a name that is empty, longer than 64 characters or has control characters, `404` for an unknown group, `409` if the new name is taken (case-insensitive). Renaming a group to its own name changes nothing and is not audited. |
+| `DELETE /api/groups/{id}` | `204`. `404` if it does not exist. Members and enroll tokens are removed with it (they reference it); its hosts are kept and become ungrouped, so they are visible to administrators only. Open sessions and stored tunnels that depended on the group's members are ended at once. Audited as `group_delete`. |
 | `PUT /api/groups/{id}/members/{user_id}` `{"role"}` | `204`. `role` is `operator` or `viewer` (`400` otherwise). Adds the user, or changes their role if they are already a member. `404` for an unknown group or user. |
 | `DELETE /api/groups/{id}/members/{user_id}` | `204`. `404` if the group or user is unknown, or the user is not a member. |
 
@@ -129,7 +133,7 @@ Roles (architecture.md §6): an `operator` can view, use shells and tunnels, rea
 - The log stores ids, because it must outlive the users and hosts it mentions. `username` and `host_name` are looked up when the log is read, and are `null` when the user or host no longer exists, or never applied (a failed login has no user, an enroll has no user, a login has no host).
 - `detail` is free text for people, and can contain text that came from an agent (a hostname). Clients must show it as text.
 
-Actions written so far: `login`, `login_failed`, `logout`, `totp_enabled`, `totp_reset`, `user_totp_reset`, `password_change`, `password_reset`, `display_name_set`, `session_revoke`, `sessions_revoke_others`, `user_disable`, `user_enable`, `admin_grant`, `admin_revoke`, `user_create`, `group_create`, `member_set`, `member_remove`, `agent_enroll`, `token_create`, `host_rename`, `host_move`, `host_delete`, `session_open`, `session_close`, `vnc_on`, `vnc_off`, `file_download`, `file_upload`, `upload_delete`, `file_publish`, `file_unpublish`, `file_mkdir`, `file_rename`, `file_copy`, `file_chmod`, `file_write`, `file_delete`, `transfer_start`, `transfer_result`, `docker_start`, `docker_stop`, `docker_restart`, `docker_remove`, `docker_remove_image`, `docker_prune`, `docker_stack`, `port_label_set`, `port_label_delete`. A failed login records the address only, never the username, password, TOTP secret, or TOTP code that was typed.
+Actions written so far: `login`, `login_failed`, `logout`, `totp_enabled`, `totp_reset`, `user_totp_reset`, `password_change`, `password_reset`, `display_name_set`, `session_revoke`, `sessions_revoke_others`, `user_disable`, `user_enable`, `admin_grant`, `admin_revoke`, `user_create`, `group_create`, `group_rename`, `group_delete`, `member_set`, `member_remove`, `agent_enroll`, `token_create`, `host_rename`, `host_move`, `host_delete`, `session_open`, `session_close`, `vnc_on`, `vnc_off`, `file_download`, `file_upload`, `upload_delete`, `file_publish`, `file_unpublish`, `file_mkdir`, `file_rename`, `file_copy`, `file_chmod`, `file_write`, `file_delete`, `transfer_start`, `transfer_result`, `docker_start`, `docker_stop`, `docker_restart`, `docker_remove`, `docker_remove_image`, `docker_prune`, `docker_stack`, `port_label_set`, `port_label_delete`. A failed login records the address only, never the username, password, TOTP secret, or TOTP code that was typed.
 
 #### Uploading and sending files (M4)
 

@@ -343,6 +343,8 @@ func TestAdminRoutesRequireAdmin(t *testing.T) {
 		{"GET", "/api/groups", nil},
 		{"POST", "/api/groups", map[string]any{"name": "Evil"}},
 		{"GET", "/api/groups/1", nil},
+		{"PATCH", "/api/groups/1", map[string]any{"name": "Renamed"}},
+		{"DELETE", "/api/groups/1", nil},
 		{"PUT", "/api/groups/1/members/1", map[string]any{"role": "operator"}},
 		{"DELETE", "/api/groups/1/members/1", nil},
 		{"POST", "/api/enroll-tokens", map[string]any{"group_id": 1}},
@@ -464,6 +466,62 @@ func TestGroupsAPI(t *testing.T) {
 	}
 	if code := sendJSON(t, admin, srv, "DELETE", path, nil, nil); code != http.StatusNotFound {
 		t.Errorf("remove again: status = %d, want 404", code)
+	}
+}
+
+func TestGroupRenameDelete(t *testing.T) {
+	s, srv, agentID, _ := newTestServer(t) // the test server comes with one enrolled host
+	admin := loggedInClient(t, s, srv)
+	if err := CreateUser(s.db, "alice", "correct horse", false); err != nil {
+		t.Fatal(err)
+	}
+	aliceID := userIDOf(t, s.db, "alice")
+
+	var g groupSummary
+	if code := sendJSON(t, admin, srv, "POST", "/api/groups", map[string]any{"name": "Office"}, &g); code != http.StatusCreated {
+		t.Fatalf("create: status = %d, want 201", code)
+	}
+	// Fill the group so the delete path has something to clean up.
+	sendJSON(t, admin, srv, "PUT", fmt.Sprintf("/api/groups/%d/members/%d", g.ID, aliceID), map[string]any{"role": "operator"}, nil)
+	sendJSON(t, admin, srv, "PATCH", "/api/hosts/"+agentID, map[string]any{"group_id": g.ID}, nil)
+
+	// Rename, and see the new (trimmed) name in the detail.
+	if code := sendJSON(t, admin, srv, "PATCH", fmt.Sprintf("/api/groups/%d", g.ID), map[string]any{"name": "  Branch  "}, nil); code != http.StatusNoContent {
+		t.Fatalf("rename: status = %d, want 204", code)
+	}
+	var detail groupDetail
+	sendJSON(t, admin, srv, "GET", fmt.Sprintf("/api/groups/%d", g.ID), nil, &detail)
+	if detail.Name != "Branch" {
+		t.Errorf("name after rename = %q, want Branch", detail.Name)
+	}
+
+	// Bad, duplicate and unknown targets.
+	if code := sendJSON(t, admin, srv, "PATCH", fmt.Sprintf("/api/groups/%d", g.ID), map[string]any{"name": "x\ny"}, nil); code != http.StatusBadRequest {
+		t.Errorf("bad name: status = %d, want 400", code)
+	}
+	sendJSON(t, admin, srv, "POST", "/api/groups", map[string]any{"name": "Other"}, nil)
+	if code := sendJSON(t, admin, srv, "PATCH", fmt.Sprintf("/api/groups/%d", g.ID), map[string]any{"name": "OTHER"}, nil); code != http.StatusConflict {
+		t.Errorf("duplicate name: status = %d, want 409", code)
+	}
+	if code := sendJSON(t, admin, srv, "PATCH", "/api/groups/9999", map[string]any{"name": "X"}, nil); code != http.StatusNotFound {
+		t.Errorf("unknown group rename: status = %d, want 404", code)
+	}
+
+	// Delete: the member and the group are gone, the host is kept and ungrouped.
+	if code := sendJSON(t, admin, srv, "DELETE", fmt.Sprintf("/api/groups/%d", g.ID), nil, nil); code != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, want 204", code)
+	}
+	if code := sendJSON(t, admin, srv, "DELETE", fmt.Sprintf("/api/groups/%d", g.ID), nil, nil); code != http.StatusNotFound {
+		t.Errorf("delete again: status = %d, want 404", code)
+	}
+	if n := count(t, s.db, `SELECT COUNT(*) FROM groups WHERE id = ?`, g.ID); n != 0 {
+		t.Errorf("group still exists after delete")
+	}
+	if n := count(t, s.db, `SELECT COUNT(*) FROM group_members WHERE group_id = ?`, g.ID); n != 0 {
+		t.Errorf("member rows remain after delete")
+	}
+	if n := count(t, s.db, `SELECT COUNT(*) FROM agents WHERE id = ? AND group_id IS NULL`, agentID); n != 1 {
+		t.Errorf("host is not ungrouped after delete")
 	}
 }
 

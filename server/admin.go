@@ -221,6 +221,85 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, groupSummary{ID: id, Name: name})
 }
 
+// handleRenameGroup changes a group's name. The name is what people see in the
+// sidebar and the audit log, so it gets the same checks as a new one.
+func (s *Server) handleRenameGroup(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if !validName(name, 64) {
+		writeError(w, http.StatusBadRequest, "group name must be 1-64 characters, without control characters")
+		return
+	}
+
+	before, err := s.nameOf(groupNameQuery, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	if err != nil {
+		internalError(w, "look up group", err)
+		return
+	}
+	if name == before {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	if _, err := s.db.Exec(`UPDATE groups SET name = ? WHERE id = ?`, name, id); err != nil {
+		if isUniqueViolation(err) {
+			writeError(w, http.StatusConflict, "a group with this name already exists")
+			return
+		}
+		internalError(w, "rename group", err)
+		return
+	}
+	s.audit(currentUser(r).ID, "", "group_rename", "group="+before+" -> "+name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleDeleteGroup removes a group. Its members and enroll tokens go with it
+// (ON DELETE CASCADE); its hosts stay and become ungrouped (ON DELETE SET NULL),
+// so they are visible to administrators only.
+func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	name, err := s.nameOf(groupNameQuery, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "group not found")
+		return
+	}
+	if err != nil {
+		internalError(w, "look up group", err)
+		return
+	}
+
+	if _, err := s.db.Exec(`DELETE FROM groups WHERE id = ?`, id); err != nil {
+		internalError(w, "delete group", err)
+		return
+	}
+	// The members lost access to the group's hosts, and those hosts became
+	// ungrouped, so non-admin sessions on them are no longer allowed. Re-check
+	// every open session and end the ones that lost their right, then re-check
+	// the stored tunnels too (a creator who lost the role must not keep one).
+	s.endUnauthorized(func(*session) bool { return true })
+	s.tunnels.kick()
+	s.audit(currentUser(r).ID, "", "group_delete", "group="+name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleGetGroup(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
 	if !ok {

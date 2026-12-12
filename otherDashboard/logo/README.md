@@ -1,10 +1,12 @@
 # Node family logos
 
-Visual identity for the companion dashboards in `otherDashboard/`: **`infra-node`**, **`orchestra-node`**, and **`factory-node`**.
+Visual identity for the companion dashboards in `otherDashboard/`: **`infra-node`**, **`orchestra-node`**, and **`workflow-node`** (was `factory-node`, OD-50).
+
+> **Rename in progress (OD-50):** the artwork is unchanged. The files `factory-node-*.svg` (and the folder paths below) keep their current names until milestone FN-R, when they become `workflow-node-*.svg`. The tables below still list the current file names.
 
 Each logo keeps headnode's hexagon mesh (`docs/logo/headnode-mark.svg`) as its base and replaces one host vertex — **bottom-right at `(52.78, 44)`** — with a colored **Special Node** badge and spoke.
 
-![infra-node](infra-node-mark.svg) ![orchestra-node](orchestra-node-mark.svg) ![factory-node](factory-node-mark.svg)
+![infra-node](infra-node-mark.svg) ![orchestra-node](orchestra-node-mark.svg) ![workflow-node](factory-node-mark.svg)
 
 Open [preview.html](preview.html) in a browser to inspect all marks, overlays, standalone ("sole") special nodes, and sizes on light and dark backgrounds.
 
@@ -23,7 +25,7 @@ Every tool in the family follows headnode's "hub and six hosts" metaphor (`docs/
 | `headnode` (reference) | — | Remote host management | `#4b70cc` | `#4b70cc` / `#6c94ec` |
 | `infra-node` | **Layers** (3 stacked planes) | Terraform + Ansible · infrastructure layers | `#7c4dd8` | `#a98bf5` |
 | `orchestra-node` | **Shipping container** (ribbed box) | k3s · container & workload orchestration | `#0d9488` | `#2dd4bf` |
-| `factory-node` | **Git branch** (branch + nodes) | CI/CD DevSecOps · Actions, secrets, Git | `#e8590c` | `#ff9248` |
+| `workflow-node` | **Git branch** (branch + nodes) | CI/CD DevSecOps · Actions, secrets, Git | `#e8590c` | `#ff9248` |
 
 ---
 
@@ -39,7 +41,7 @@ Headnode mesh overlaid with the special node, using an SVG `<mask>` cutout so th
 |---|---|---|
 | [infra-node-mark.svg](infra-node-mark.svg) | `infra-node` | Favicon, sidebar logo, login card |
 | [orchestra-node-mark.svg](orchestra-node-mark.svg) | `orchestra-node` | Favicon, sidebar logo, login card |
-| [factory-node-mark.svg](factory-node-mark.svg) | `factory-node` | Favicon, sidebar logo, login card |
+| [factory-node-mark.svg](factory-node-mark.svg) | `workflow-node` | Favicon, sidebar logo, login card |
 
 ### B. Overlay layers ("svg timpa" — layer only)
 
@@ -49,7 +51,7 @@ Aligned 1:1 to `headnode-mark.svg` (`viewBox="0 0 64 64"`), containing **only** 
 |---|---|
 | [overlay/infra-node-overlay.svg](overlay/infra-node-overlay.svg) | `infra-node` |
 | [overlay/orchestra-node-overlay.svg](overlay/orchestra-node-overlay.svg) | `orchestra-node` |
-| [overlay/factory-node-overlay.svg](overlay/factory-node-overlay.svg) | `factory-node` |
+| [overlay/factory-node-overlay.svg](overlay/factory-node-overlay.svg) | `workflow-node` |
 
 > Note: Stacking `overlay/*-overlay.svg` directly on top of `headnode-mark.svg` covers the underlying blue dot and spoke, without the `1.7` unit transparent ring cutout. Prefer the composite `*-mark.svg` files in production HTML so the halo cutout stays crisp.
 
@@ -61,7 +63,7 @@ Each special node badge isolated on its own `viewBox="0 0 24 24"` canvas (`cx="1
 |---|---|
 | [sole/infra-node-sole.svg](sole/infra-node-sole.svg) | `infra-node` |
 | [sole/orchestra-node-sole.svg](sole/orchestra-node-sole.svg) | `orchestra-node` |
-| [sole/factory-node-sole.svg](sole/factory-node-sole.svg) | `factory-node` |
+| [sole/factory-node-sole.svg](sole/factory-node-sole.svg) | `workflow-node` |
 
 ---
 
@@ -88,7 +90,7 @@ Every SVG ships light-theme colors directly as element attributes (for vector ed
 | Base blue (`headnode` mesh) | `#4b70cc` | `#6c94ec` |
 | `infra-node` accent | `#7c4dd8` | `#a98bf5` |
 | `orchestra-node` accent | `#0d9488` | `#2dd4bf` |
-| `factory-node` accent | `#e8590c` | `#ff9248` |
+| `workflow-node` accent | `#e8590c` | `#ff9248` |
 | Glyph stroke inside badge | `#ffffff` | `#14121a` |
 
 ---
@@ -99,6 +101,6 @@ Every SVG ships light-theme colors directly as element attributes (for vector ed
   - `otherDashboard/infra-manager/web/static/` → copy `infra-node-mark.svg`
   - `otherDashboard/k3s-manager/web/static/` → copy `orchestra-node-mark.svg`
   - `otherDashboard/factory-node/web/static/` → copy `factory-node-mark.svg`
-- **HTML**: keep `<img class="org-logo" src="/..." alt="">` and `<link rel="icon" type="image/svg+xml" href="/...">`. Write the app name (`infra-node`, `orchestra-node`, `factory-node`) as normal lowercase UI text beside the mark (matching `docs/logo/README.md` §5).
+- **HTML**: keep `<img class="org-logo" src="/..." alt="">` and `<link rel="icon" type="image/svg+xml" href="/...">`. Write the app name (`infra-node`, `orchestra-node`, `workflow-node`) as normal lowercase UI text beside the mark (matching `docs/logo/README.md` §5).
 - **Small sizes**: at `16 px` favicon size, the tiny glyph detail inside the badge becomes subtle while the colored bottom-right node and blue hex remain clearly distinct across all three tabs.
 - **Rules**: keep the bottom-right `(52.78, 44)` position consistent across the entire family; do not rotate, add drop shadows, or mix accent colors between dashboards.

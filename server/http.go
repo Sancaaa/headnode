@@ -113,6 +113,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/groups", s.adminOnly(s.handleListGroups))
 	api.HandleFunc("POST /api/groups", s.adminOnly(s.handleCreateGroup))
 	api.HandleFunc("GET /api/groups/{id}", s.adminOnly(s.handleGetGroup))
+	api.HandleFunc("PATCH /api/groups/{id}", s.adminOnly(s.handleRenameGroup))
+	api.HandleFunc("DELETE /api/groups/{id}", s.adminOnly(s.handleDeleteGroup))
 	api.HandleFunc("PUT /api/groups/{id}/members/{user_id}", s.adminOnly(s.handleSetMember))
 	api.HandleFunc("DELETE /api/groups/{id}/members/{user_id}", s.adminOnly(s.handleRemoveMember))
 	api.HandleFunc("POST /api/enroll-tokens", s.adminOnly(s.handleCreateEnrollToken))
