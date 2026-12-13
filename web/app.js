@@ -6648,18 +6648,18 @@ async function loadMyTelegram(box) {
     button('Connect Telegram', 'btn btn-primary', () => connectTelegramDialog(reload)));
 }
 
-// The addresses of infra-node, orchestra-node and factory-node (D-81, D-90, D-95): the same for
+// The addresses of infra-node, orchestra-node and workflow-node (D-81, D-90, D-95): the same for
 // everybody, set here by an administrator. They only become links: nothing is sent to them, and the server keeps only https addresses.
 function dashboardLinksForm() {
   const infra = h('input', { class: 'input', name: 'infra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://infra.example.com', value: me.infra_url || '' });
   const orchestra = h('input', { class: 'input', name: 'orchestra_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://orchestra.example.com', value: me.orchestra_url || '' });
-  const factory = h('input', { class: 'input', name: 'factory_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://factory.example.com', value: me.factory_url || '' });
+  const factory = h('input', { class: 'input', name: 'factory_url', type: 'url', maxlength: '2048', autocomplete: 'off', placeholder: 'https://workflow.example.com', value: me.factory_url || '' });
   const message = formMessage();
   const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
   const form = h('form', { class: 'profile-form' },
     field('Infra-node address (https:// only, empty to hide)', infra),
     field('Orchestra-node address (https:// only, empty to hide)', orchestra),
-    field('Factory-node address (https:// only, empty to hide)', factory),
+    field('Workflow-node address (https:// only, empty to hide)', factory),
     message, save);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -7671,7 +7671,7 @@ function renderNav() {
   if (me && me.can_upload) items.push(link('#/publish', 'Publish', ICON_PUBLISH));
   // The other dashboards, as an admin set them in Settings (D-90): other apps, so a new tab.
   // The badge is each dashboard's own Special Node (otherDashboard OD-35, D-94), not a generic icon.
-  const others = [['Infra-node', me && me.infra_url, '/infra-node-sole.svg'], ['Orchestra-node', me && me.orchestra_url, '/orchestra-node-sole.svg'], ['Factory-node', me && me.factory_url, '/factory-node-sole.svg']]
+  const others = [['Infra-node', me && me.infra_url, '/infra-node-sole.svg'], ['Orchestra-node', me && me.orchestra_url, '/orchestra-node-sole.svg'], ['Workflow-node', me && me.factory_url, '/workflow-node-sole.svg']]
     .filter(([, url]) => safeDashboardURL(url));
   if (others.length > 0) {
     items.push(

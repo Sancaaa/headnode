@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <title>factory-node overlay</title>
+  <title>workflow-node overlay</title>
   <!-- Overlay ("timpa") layer aligned 1:1 with headnode-mark.svg (64x64): colored spoke + special node at bottom-right (52.78, 44). -->
   <style>
     .a-s { stroke: #e8590c; }

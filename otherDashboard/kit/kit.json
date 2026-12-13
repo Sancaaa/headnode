@@ -1,7 +1,7 @@
 {
   "tools": {
     "infra-node": { "dir": "../infra-node", "module": "infra-node" },
-    "factory-node": { "dir": "../factory-node", "module": "factory-node" },
+    "workflow-node": { "dir": "../workflow-node", "module": "workflow-node" },
     "orchestra-node": { "dir": "../orchestra-node", "module": "orchestra-node" }
   },
   "files": [
@@ -25,10 +25,10 @@
     { "kit": "_shared/go/cmd/password.go", "to": "cmd/infra-node/password.go", "tools": ["infra-node"] },
     { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/infra-node/password_unix.go", "tools": ["infra-node"] },
     { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/infra-node/password_windows.go", "tools": ["infra-node"] },
-    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/factory-node/listen.go", "tools": ["factory-node"] },
-    { "kit": "_shared/go/cmd/password.go", "to": "cmd/factory-node/password.go", "tools": ["factory-node"] },
-    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/factory-node/password_unix.go", "tools": ["factory-node"] },
-    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/factory-node/password_windows.go", "tools": ["factory-node"] },
+    { "kit": "_shared/go/cmd/listen.go", "to": "cmd/workflow-node/listen.go", "tools": ["workflow-node"] },
+    { "kit": "_shared/go/cmd/password.go", "to": "cmd/workflow-node/password.go", "tools": ["workflow-node"] },
+    { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/workflow-node/password_unix.go", "tools": ["workflow-node"] },
+    { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/workflow-node/password_windows.go", "tools": ["workflow-node"] },
     { "kit": "_shared/go/cmd/password.go", "to": "cmd/orchestra-node/password.go", "tools": ["orchestra-node"] },
     { "kit": "_shared/go/cmd/password_unix.go", "to": "cmd/orchestra-node/password_unix.go", "tools": ["orchestra-node"] },
     { "kit": "_shared/go/cmd/password_windows.go", "to": "cmd/orchestra-node/password_windows.go", "tools": ["orchestra-node"] }
@@ -47,6 +47,10 @@
         "api",
         "login",
         "account"
+      ],
+      "tools": [
+        "infra-node",
+        "orchestra-node"
       ]
     },
     {
@@ -57,8 +61,7 @@
         "dialog"
       ],
       "tools": [
-        "infra-node",
-        "factory-node"
+        "infra-node"
       ]
     },
     {
@@ -69,6 +72,10 @@
         "base",
         "small",
         "account"
+      ],
+      "tools": [
+        "infra-node",
+        "orchestra-node"
       ]
     }
   ],

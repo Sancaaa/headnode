@@ -6,7 +6,269 @@ These tools follow headnode's way of working (its `CLAUDE.md`, `docs/principles.
 
 Format of an entry: what, why, rejected, consequence. The newest entry is at the top.
 
-**Reserved numbers** for the plans in `plans/`: OD-05 (Docker tab proposal for headnode). OD-02 (k3s show-command mode), OD-03 (drill trainer), OD-04 (infra manager v1), OD-06 (infra manager v2), OD-07 (infra manager, IM0), OD-08 (infra manager, IM1), OD-09 (infra manager, IM2), OD-10 (infra manager, IM3), OD-11 (infra manager, IM4), OD-12 (infra manager, IM5), OD-13 (infra manager, IM6), OD-14 (infra manager, IM7), OD-15 (infra manager, IM8), OD-16 (infra manager, IM9), OD-17 (k3s manager, K2), OD-18 (k3s manager, K3), OD-19 (k3s manager, K4), OD-20 (k3s manager, K5), OD-21 (k3s manager, K6–K7 plan) OD-22 (mandatory TOTP across `infra-node` and `orchestra-node`), OD-23 (how `infra-node` and headnode work together), OD-24 (the names `infra-node` and `orchestra-node`) OD-25 (`factory-node`, a panel for GitHub Actions across repositories), OD-26 (a self-hosted secret manager, later and unchosen), OD-27 (how backups are split between the tools) and OD-28 (`factory-node`'s hosting and first design choices) are written below. So is OD-29 (the shared `pipelines` repository, and `factory-node` as its control plane). So is OD-30 (the same shell details and security headers in every tool), and OD-31 (headnode's login card and user block in every tool). So is OD-32 (one `api()` in every tool), and OD-33 (the server line in `infra-node` and `factory-node`). So is OD-34 (links between the dashboards), and OD-35 (the Special Node logo family). So is OD-36 (the kit: one reference copy of the shared code, with a drift check). So is OD-37 (the kit's first regions: the web parts the tools already share). So is OD-38 (kit stage K2: one dialog, one login and one set of account pages). So is OD-39 (kit stage K3: the Go accounts layer as whole kit files, with a `tool.go` per tool). So is OD-40 (kit stage K4: `orchestra-node`'s back end and account pages onto the kit, its audit log copied into History). So is OD-41 (implementing OD-23's deep-links and Open in headnode in `infra-node`, plus `kit.json` folder paths). So is OD-42 (companion dashboards' Other dashboards links use each node's own logo badge, matching headnode's D-94 and D-95). So is OD-43 (`infra-node` Guided IaC Generator & Guardrails: Terraform Blueprints, Ansible Task Builder, Guardrails Engine, portable `.zip` export, and Admin sidebar cleanup). So is OD-44 (`gopkg.in/yaml.v3` approved as the 3rd dependency in `infra-node` for AST YAML guardrails and deterministic YAML rendering). So is OD-45 (`infra-node` Ansible UX, unified `Global → Group → Host` scoped Vault with one-way encryption, dedicated `#/code` page, SSH `apt-get -s upgrade` preview, and `infra-manager` → `infra-node` backend rename). So is OD-46 (`infra-node` Multi-Proxmox Targets, Resourcely-inspired Blueprint UX & Live HCL Preview, expanded `bpg/proxmox` capabilities, Mini Foundry & Policy Campaigns; GitOps PR workflow deferred to After the MVP). So is OD-47 (`infra-node` 3-abstraction provider-agnostic Provisioning sub-tabs — `Targets / Providers`, `Blueprints`, `Machines + Stacks + Topology` — and isolated Custom Terraform Stacks with static HCL guardrails). So is OD-48 (`orchestra-node` K7 live VPS verified, cleanup-first Stage K8 renaming `k3s-manager`/`cplane-manager` → `orchestra-node`, moving `Show commands` to `Settings`, and restructuring sidebar with collapsible groups before expanding Kubernetes features K9–K11; non-Kubernetes orchestrators explicitly excluded). So is OD-49 (`infra-node` Multi-Provider Expansion Stages 10–12: approved `github.com/hashicorp/hcl/v2` AST HCL guardrails and modular `github.com/aws/aws-sdk-go-v2`, provider-agnostic `provider_targets` with env-injected secrets, Cloudflare DNS via stdlib `net/http` + Terraform, and AWS Custom Stacks + Guided EC2 provisioning; GCP deferred to After the MVP). So is OD-50 (`factory-node` becomes `workflow-node` at `workflow.sanca.site`; the YAML in each repository is the source of truth, edited on a Svelte Flow canvas with `actionlint` and a YAML AST library; a one-way encrypted secret vault pushes secrets and variables to GitHub; FN8b dropped and FN8's commit trail removed; milestones S0–S1, FN9b, FN-R, FN10–FN13).
+**Reserved numbers** for the plans in `plans/`: OD-05 (Docker tab proposal for headnode). OD-02 (k3s show-command mode), OD-03 (drill trainer), OD-04 (infra manager v1), OD-06 (infra manager v2), OD-07 (infra manager, IM0), OD-08 (infra manager, IM1), OD-09 (infra manager, IM2), OD-10 (infra manager, IM3), OD-11 (infra manager, IM4), OD-12 (infra manager, IM5), OD-13 (infra manager, IM6), OD-14 (infra manager, IM7), OD-15 (infra manager, IM8), OD-16 (infra manager, IM9), OD-17 (k3s manager, K2), OD-18 (k3s manager, K3), OD-19 (k3s manager, K4), OD-20 (k3s manager, K5), OD-21 (k3s manager, K6–K7 plan) OD-22 (mandatory TOTP across `infra-node` and `orchestra-node`), OD-23 (how `infra-node` and headnode work together), OD-24 (the names `infra-node` and `orchestra-node`) OD-25 (`factory-node`, a panel for GitHub Actions across repositories), OD-26 (a self-hosted secret manager, later and unchosen), OD-27 (how backups are split between the tools) and OD-28 (`factory-node`'s hosting and first design choices) are written below. So is OD-29 (the shared `pipelines` repository, and `factory-node` as its control plane). So is OD-30 (the same shell details and security headers in every tool), and OD-31 (headnode's login card and user block in every tool). So is OD-32 (one `api()` in every tool), and OD-33 (the server line in `infra-node` and `factory-node`). So is OD-34 (links between the dashboards), and OD-35 (the Special Node logo family). So is OD-36 (the kit: one reference copy of the shared code, with a drift check). So is OD-37 (the kit's first regions: the web parts the tools already share). So is OD-38 (kit stage K2: one dialog, one login and one set of account pages). So is OD-39 (kit stage K3: the Go accounts layer as whole kit files, with a `tool.go` per tool). So is OD-40 (kit stage K4: `orchestra-node`'s back end and account pages onto the kit, its audit log copied into History). So is OD-41 (implementing OD-23's deep-links and Open in headnode in `infra-node`, plus `kit.json` folder paths). So is OD-42 (companion dashboards' Other dashboards links use each node's own logo badge, matching headnode's D-94 and D-95). So is OD-43 (`infra-node` Guided IaC Generator & Guardrails: Terraform Blueprints, Ansible Task Builder, Guardrails Engine, portable `.zip` export, and Admin sidebar cleanup). So is OD-44 (`gopkg.in/yaml.v3` approved as the 3rd dependency in `infra-node` for AST YAML guardrails and deterministic YAML rendering). So is OD-45 (`infra-node` Ansible UX, unified `Global → Group → Host` scoped Vault with one-way encryption, dedicated `#/code` page, SSH `apt-get -s upgrade` preview, and `infra-manager` → `infra-node` backend rename). So is OD-46 (`infra-node` Multi-Proxmox Targets, Resourcely-inspired Blueprint UX & Live HCL Preview, expanded `bpg/proxmox` capabilities, Mini Foundry & Policy Campaigns; GitOps PR workflow deferred to After the MVP). So is OD-47 (`infra-node` 3-abstraction provider-agnostic Provisioning sub-tabs — `Targets / Providers`, `Blueprints`, `Machines + Stacks + Topology` — and isolated Custom Terraform Stacks with static HCL guardrails). So is OD-48 (`orchestra-node` K7 live VPS verified, cleanup-first Stage K8 renaming `k3s-manager`/`cplane-manager` → `orchestra-node`, moving `Show commands` to `Settings`, and restructuring sidebar with collapsible groups before expanding Kubernetes features K9–K11; non-Kubernetes orchestrators explicitly excluded). So is OD-49 (`infra-node` Multi-Provider Expansion Stages 10–12: approved `github.com/hashicorp/hcl/v2` AST HCL guardrails and modular `github.com/aws/aws-sdk-go-v2`, provider-agnostic `provider_targets` with env-injected secrets, Cloudflare DNS via stdlib `net/http` + Terraform, and AWS Custom Stacks + Guided EC2 provisioning; GCP deferred to After the MVP). So is OD-50 (`factory-node` becomes `workflow-node` at `workflow.sanca.site`; the YAML in each repository is the source of truth, edited on a Svelte Flow canvas with `actionlint` and a YAML AST library; a one-way encrypted secret vault pushes secrets and variables to GitHub; FN8b dropped and FN8's commit trail removed; milestones S0–S1, FN9b, FN-R, FN10–FN13). So are OD-51 to OD-55 (`infra-node` Stages 13–18: single-VPS resilience and scoped RBAC, Telegram alerting, Cloudflare R2 state and encrypted backup with hybrid GitOps, Task Builder v2, and daily-driver QoL). So are OD-56 to OD-61 (`workflow-node` production-readiness revisions to OD-50: GitHub App and webhooks, scoped RBAC and deployment freeze, OpenBao secret bridge, IR compiler with PR-only escalation, full Svelte SPA, and daily DevOps QoL).
+
+---
+
+### OD-61 — Daily DevOps QoL: Run controls, Unified Failure Inbox, Environment & Drift Matrix, Quick Rollback, and Config-as-Code · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec_workflow_node_v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN15) · amends OD-25 and OD-50
+- **What:**
+  - **Run lifecycle controls.** Promotes **Cancel run** and **Re-run failed jobs** from "After the MVP" into FN15 (`POST /api/apps/{id}/runs/{run_id}/cancel` and `/rerun-failed`, operator/admin scoped by `canApp`).
+  - **Unified Failure Inbox + on-demand failed-step log tail.** Adds a cross-repo view of all failed runs with repo filters, **Bulk Re-run Failed**, and an on-demand failed-job log excerpt viewer (fetched via GitHub Jobs Logs API into memory with a strict size cap, highlighting `##[error]` lines, **never persisted** to SQLite or disk).
+  - **Environment & Drift Matrix + Quick Rollback.** Extends FN8's "Where it runs" into a cross-repo `App × Environment` matrix showing active version/commit, *"N commits ahead of Prod"* (via GitHub Compare API, cached with ETag), and **Quick Rollback** (triggers the app's deploy button pre-filled with the previous known-good release/version, subject to Strong Confirm, Scoped RBAC, and Freeze checks).
+  - **Command Palette (`Cmd+K`) & Config-as-Code.** Adds keyboard-first navigation in Svelte and declarative export/import (`workflow-node.yaml`) for `apps`, `buttons`, `user_app_roles`, and `openbao_mappings` (never exporting tokens, private keys, or password hashes).
+- **Why:**
+  - Daily DevOps triage requires answering two questions fast: *"What is broken right now across all repos?"* and *"What version is live in each environment vs. `main`?"*—without opening 15 GitHub tabs.
+  - Declarative config export/import makes dashboard setup reproducible and version-controllable in Git.
+- **Rejected:**
+  - **Persisting full GitHub Actions logs in SQLite/disk.** Bloats backups and duplicates GitHub storage; on-demand bounded memory streaming preserves the "no logs copied/stored" principle.
+- **Consequence:**
+  - **OD-25 and OD-50 amended:** Rerun/cancel and on-demand bounded failed-log viewing are now part of FN15; full log archiving remains permanently out of scope.
+
+---
+
+### OD-60 — Full UI migration to Svelte 5 + Vite SPA (embedded static build), stepping out of the vanilla web kit · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec-workflow-node-v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN11) · amends OD-36 and OD-50
+- **What:**
+  - **Full Svelte 5 migration** (objects to OD-50's "Svelte as canvas island only"). All pages of `workflow-node` (Login/TOTP, Overview, App Detail, Buttons, Releases, Security, Compliance, OpenBao Sync, Workflow Canvas, Failure Inbox, Environment Matrix, Users, Profile, History, Settings) are built as a **Svelte 5 + Vite SPA** in `web/frontend/`.
+  - **Approved frontend build-time dependencies:** `svelte` (5), `vite`, `@sveltejs/vite-plugin-svelte`, `@xyflow/svelte`, `@dagrejs/dagre`, **`typescript` + `svelte-check`** (compile-time contract checking for IR JSON, SSE events, and API responses), and **`lucide-svelte`** (tree-shaken SVG icons).
+  - **Single-binary deployment preserved.** Vite compiles to static files in `web/static/dist/`, committed to git (verified by `npm run check:dist` and `npx svelte-check`) and embedded via `web/embed.go`. Go's `http.ServeMux` serves static assets and falls back non-`/api/*` routes to `index.html`. Production VPS installs (`start.sh`) still require **Go only**—no Node.js runtime on the VPS.
+  - **Kit boundary (OD-36).** `workflow-node` steps out of the shared vanilla web regions (`app.js`, `style.css`) in `otherDashboard/kit/kit.json` with a documented reason, serving as the first dashboard to lead the transition from vanilla JS to Svelte. Go backend kit regions (`security.go`, `totp.go`, `service.go`, etc.) remain tracked by `kitcheck`.
+  - **Security rules unchanged.** Strict CSP (`default-src 'self'`), zero `{@html}`, zero `eval`/`new Function`, pinned lockfile (`npm ci`), and `npm audit` recorded in `spikes/REPORT.md`.
+- **Why:**
+  - Maintaining two separate frontend stacks (vanilla `app.js` + Svelte island) while adding SSE real-time stores, Workflow Canvas, Failure Inbox, Environment Matrix, and `Cmd+K` duplicates state management and increases regressions—especially under AI-assisted development.
+  - Adding `typescript` + `svelte-check` catches API/IR schema mismatches before manual testing, and `lucide-svelte` keeps iconography consistent without ad-hoc inline SVGs.
+  - Migrating `workflow-node` cleanly establishes the reference Svelte 5 architecture for future migrations of the other dashboards.
+- **Rejected:**
+  - **Svelte island for Canvas only (OD-50).** Splits SSE state and navigation across two runtimes.
+  - **SvelteKit with Node SSR.** Breaks the single Go binary + `systemd` hosting model.
+  - **Monaco Editor / CodeMirror for diff previews.** Too heavy for embedded static bundles and conflicts with strict `default-src 'self'` CSP; unified diffs from `go-udiff` render cleanly as plain text in Svelte.
+- **Consequence:**
+  - **OD-36 and OD-50 amended:** `otherDashboard/kit/kit.json` removes `workflow-node`'s vanilla web entries while keeping its Go backend entries at `0 to fix`.
+  - Visual design continues to match headnode's palette and typography (`docs/design.md`).
+
+---
+
+### OD-59 — Workflow Canvas uses Intermediate Representation (IR), 3-domain separation, and PR-only escalation with defense-in-depth guardrails · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec-workflow-node-v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN13–FN14) · amends OD-50
+- **What:**
+  - **3-domain separation** (objects to OD-50's direct YAML-to-default-branch `PUT` and direct AST-only graph editing):
+    1. **Workflow Designer (Canvas -> IR):** The Svelte Flow canvas edits a typed **Intermediate Representation (IR)** JSON (`schema_version`, `triggers`, `jobs`, `nodes`, `edges`, `layout`). Canvas blocks are typed platform nodes (reusable workflow callers for `Sancaaa/pipelines`, curated pinned actions, or structured build/test/deploy blocks), with an explicit raw escape hatch only where needed.
+    2. **Workflow Compiler (`internal/workflow/compiler/`):** A pure, deterministic Go compiler transforms IR JSON into `.github/workflows/<name>.yml` (plus `.workflow-node/<name>.ir.json` committed alongside it). Uses **`github.com/aymanbagabas/go-udiff`** (pure-Go, zero external bloat) to generate clean unified diffs for PR previews and manual-drift inspection. Every compiled YAML carries a header `# Generated by workflow-node | ir_hash: sha256:<hex> | DO NOT EDIT MANUALLY`. Before opening a PR, `workflow-node` checks the repo's current YAML hash against `ir_hash` and warns on **manual drift** so human edits on GitHub are never silently clobbered.
+    3. **GitHub Integration (PR-only escalation):** Canvas never commits directly to the default branch. Escalating creates a new branch (`workflow-node/<file>-<timestamp>`), commits the compiled YAML + IR JSON, and opens a **Pull Request** containing the YAML diff, compiler summary, and lint results.
+  - **Defense-in-depth PR security (6 controls across 3 layers):**
+    1. *Compiler (Pre-PR):* Always emits top-level `permissions: {}` (or `contents: read`) with least-privilege per-job grants only (never `write-all`). Enforces **40-character commit SHA pinning** for all third-party Actions (resolved via curated registry or GitHub API before compile, never mutable `@v4`/`@main`). Runs `actionlint` + security lint rules (unpinned actions, `${{ github.event... }}` script injection in `run:`, excessive permissions) before PR creation.
+    2. *Repo Readiness Gate (Policy):* Inspects each app's default branch via GitHub Rulesets / Branch Protection API and `.github/CODEOWNERS` (`/.github/workflows/`). Because repositories live under a personal account (`Sancaaa`) where private repos on GitHub Free have limits on Branch Protection / CODEOWNERS, missing guardrails surface as **compliance warnings + badges** and require **explicit admin confirmation** (logged to History) rather than hard-blocking PR escalation. Provides a one-click **"Bootstrap Guardrails PR"** action to add `.github/CODEOWNERS`.
+    3. *PR Gate (Pre-Merge):* On `pull_request` webhooks touching `.github/workflows/**`, `workflow-node` (via its GitHub App) runs server-side `actionlint` + security checks (`zizmor`-class rules) and reports a native **GitHub Check Run** (`workflow-node/validate`) directly on the PR so repositories can require it as a status check without duplicating validator workflows in every repo.
+- **Why:**
+  - `.github/workflows/*.yml` is arbitrary code execution with access to production secrets. Direct `PUT` to `main` bypasses code review and creates a single-compromise blast radius across every app.
+  - Separating Designer (IR) from Compiler makes the compiler 100% deterministic, unit-testable, and security-enforcing by construction, while avoiding fragile 100% arbitrary YAML round-trip parsing.
+  - Combining compiler invariants + Repo Readiness warnings (adapted for personal-account constraints) + GitHub App Check Runs provides real defense-in-depth without blocking the owner's daily flow.
+- **Rejected:**
+  - **Direct `Contents API PUT` to default branch (OD-50).** Violates GitOps and branch protection principles.
+  - **Hard-blocking PR escalation when Branch Protection/CODEOWNERS is absent.** Would break workflows on personal-account private repositories without GitHub Pro/Org plans.
+  - **Arbitrary round-trip YAML <-> Graph editing for all YAML constructs.** High bug surface and maintenance cost; IR-first with drift detection + raw view for unmanaged legacy files is cleaner and safer.
+- **Consequence:**
+  - **OD-50 amended:** "The commit is not a feature / PUT on default branch" is replaced by PR-only escalation; "Pull-request write mode is After the MVP" is promoted to core FN13; Go dependency list adds `github.com/aymanbagabas/go-udiff`.
+  - Legacy unmanaged `.github/workflows/*.yml` files remain viewable (read-only parsed with `actionlint`) and can be imported into IR or edited via PR with explicit diff review.
+
+---
+
+### OD-58 — Replace built-in encrypted secret vault with OpenBao KV v2 one-way bridge · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec-workflow-node-v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN12) · amends OD-26 and OD-50
+- **What:**
+  - **OpenBao as the external secret store** (objects to and replaces OD-50's built-in AES-256-GCM vault). `workflow-node` stores **zero secret values**—not even encrypted—in SQLite, and creates no `secrets/vault.key`.
+  - **Thin HTTP client (`internal/openbao`).** Connects to a self-hosted **OpenBao** instance over HTTPS using Go stdlib `net/http` against the KV v2 API (`/v1/<mount>/data/<path>` and `/v1/<mount>/metadata/<path>`). Authenticates via OpenBao AppRole (`role_id` + write-only `secret_id` in `<data>/secrets/openbao.secret`, `0600`) or a write-only token file (`<data>/secrets/openbao.token`, `0600`).
+  - **One-way secret & variable sync.** Admin maps an OpenBao path/key to one or more target apps (`actions` or `dependabot` secrets, or Actions `variables`) in `openbao_mappings`. On sync (behind admin password step-up), `workflow-node` reads the value from OpenBao into memory, seals it with the target repo's public key using `golang.org/x/crypto/nacl/box.SealAnonymous`, `PUT`s it to GitHub, and zeroes/discards the buffer immediately.
+  - **Drift tracking & safety preserved.** SQLite stores only sync metadata (`openbao_mount`, `openbao_path`, `openbao_key`, `last_synced_version`, `pushed_at`, `synced_by`) to flag **OpenBao newer**, **changed on GitHub**, or **missing on GitHub**. OD-50's **protected-name guard** (`KEYSTORE`, `SIGNING`, `SIGN_KEY`, `GPG`, `PRIVATE_KEY` refused unless toggled on in Settings) and write-only tests remain enforced.
+- **Why:**
+  - Building and maintaining a custom secret vault inside a CI/CD dashboard introduces high cryptographic, key-rotation, and backup-handling risk (`vault.key` exclusion rules, custom AAD lifecycle).
+  - OpenBao is a battle-tested, open-source (MPL-2.0, Linux Foundation) secret manager already suited for self-hosted infrastructure, giving proper seal/unseal, audit logging, secret versioning, and lease/policy controls out of the box.
+- **Rejected:**
+  - **Built-in AES-256-GCM vault in SQLite (OD-50).** Unnecessary liability when OpenBao can own secret storage cleanly.
+  - **Importing the full `openbao/api` or `hashicorp/vault/api` Go SDK.** Pulls dozens of transitive dependencies; KV v2 read/metadata + AppRole login is under 250 lines of stdlib `net/http`.
+- **Consequence:**
+  - **OD-26 and OD-50 amended:** `workflow-node` returns to holding **no secret values at rest** (only its own GitHub App key / PAT and OpenBao credentials in `secrets/` `0600`).
+  - `vault_items` / `vault_targets` in OD-50 are replaced by `openbao_mappings` and `openbao_sync_targets`. `docs/deploy.md` adds OpenBao connection and least-privilege read-only policy setup.
+
+---
+
+### OD-57 — Scoped RBAC (per-app & per-environment) and Global Deployment Freeze, keeping local auth + TOTP without SSO · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec-workflow-node-v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN11) · amends OD-28 and OD-50
+- **What:**
+  - **Scoped RBAC** (amends OD-28, OD-50). Keeps global roles (`viewer`, `operator`, `admin`) as the baseline, and adds a `user_app_roles` table (`user_id`, `app_id`, `env_scope` in `all|staging|production`, `role` in `viewer|operator|maintainer`). Global `admin` retains full access; non-admin users are checked by `canApp(user, appID, envScope, action)` so an operator on App A cannot trigger or edit App B, and staging operators cannot press `production`-scoped buttons.
+  - **Local auth + TOTP retained; SSO deferred.** Authentication stays local (`bcrypt` + mandatory TOTP with `totp_last_step` replay protection). SSO/OIDC is explicitly deferred to After the MVP to keep the VPS stack self-contained and avoid external IdP dependencies during the 2-week revision.
+  - **Global Deployment Freeze ("Big Red Switch").** Adds `freeze.enabled`, `freeze.reason`, `freeze.set_by`, and `freeze.set_at` in `settings` (admin-only toggle, audited in History). When active, `gatePress` automatically refuses any button tagged `production` (or whose fixed `environment` input is `production`), showing the freeze reason. Only a global `admin` may perform a *break-glass override* with a mandatory reason (10–500 chars), logged to History and emitted to `infra-node`'s event feed.
+- **Why:**
+  - Global-only roles are too coarse once multiple repositories and production deploy buttons live in one dashboard.
+  - During incidents, Friday afternoons, or maintenance windows, a single global freeze switch stops accidental production deploys across all apps without editing every button or repository.
+- **Rejected:**
+  - **SSO/OIDC now.** Adds external identity provider configuration and session-sync complexity not needed for the current team size.
+  - **Per-button manual disabling during incidents.** Error-prone and slow across many apps.
+- **Consequence:**
+  - **OD-28 and OD-50 amended:** `can(user, action)` is extended with `canApp(user, appID, envScope, action)`. Existing non-admin users receive an explicit migration mapping or default global fallback documented in `migrations.go` so existing setups do not break unexpectedly.
+  - `buttons` gains an optional `env_scope` column (`""`, `staging`, `production`).
+
+---
+
+### OD-56 — GitHub App authentication, inbound webhooks, SSE live updates, and `infra-node` event feed · accepted as a plan · 2026-12-13 · asked for by the owner · plan `spec-workflow-node-v2.md`, roadmap `workflow-node/docs/roadmap.md` (FN10) · amends OD-25, OD-28 and OD-50
+- **What:**
+  - **GitHub App as the primary integration** (amends OD-25, OD-28, OD-50). `accounts` gains `auth_type` (`pat` | `github_app`), `app_id`, `installation_id`, and `webhook_secret_set`. The app's private key is stored write-only at `<data>/secrets/github-app-<login>.pem` (`0600`), and the webhook secret at `<data>/secrets/github-webhook-<login>.secret` (`0600`). `internal/github` mints short-lived RS256 JWTs with Go stdlib `crypto/rsa` and exchanges them for 1-hour installation tokens cached in memory. Existing fine-grained PAT accounts continue to work as a fallback.
+  - **Inbound GitHub Webhooks.** Adds `POST /api/webhooks/github` (exempt from user session cookie, verified strictly by `X-Hub-Signature-256` HMAC-SHA256 against the account's webhook secret) handling `workflow_run`, `workflow_job`, `deployment_status`, and `pull_request` events. Invalid or missing signatures are rejected (`401`) and logged to History.
+  - **SSE alongside REST API.** All mutations, commands, and initial data loads remain standard REST `/api/*` endpoints behind session, CSRF (`Origin` / `Sec-Fetch-Site`), RBAC, and History middleware. Server-to-browser live status updates use **Server-Sent Events** (`GET /api/events`, `text/event-stream`, session-authenticated) with Go `http.NewResponseController(w).SetWriteDeadline(time.Time{})` and 25-second `: ping` heartbeats. Browser polling slows to a 60-second reconciliation fallback when SSE is connected.
+  - **Notification boundary preserved via `infra-node`.** `workflow-node` still sends **no** Slack/Discord/Telegram messages directly. Instead, it exposes an internal Prometheus endpoint (`GET /metrics`, loopback/admin-scoped, plain text via stdlib without `prometheus/client_golang`) and an authenticated event feed (`GET /api/events/feed`) so **`infra-node`'s separate notification bot** consumes workflow failures, Deployment Freeze toggles, and security-gate overrides.
+- **Why:**
+  - Static fine-grained PATs expire, are tied to an individual user account, share a fixed 5,000 req/hr quota, and require broad permissions once workflow and secret writes are added. GitHub App installation tokens rotate every hour, scale rate limits per installation, and enable GitHub Check Runs (OD-59).
+  - Polling-only fan-out across 20–100+ repositories risks GitHub secondary rate limits and adds latency. Webhooks + SSE provide sub-3-second UI updates with near-zero polling overhead while keeping HTTP/1.1–HTTP/2 simplicity behind Caddy (no WebSocket upgrade state or external Go library).
+  - Keeping alerting in `infra-node`'s dedicated bot preserves the separation of concerns across the four dashboards.
+- **Rejected:**
+  - **PAT-only + polling-only (OD-25/OD-50).** Does not scale cleanly for multi-repo monitoring and cannot publish native GitHub Check Runs on PRs.
+  - **WebSocket for frontend updates.** Communication is asymmetric (client commands via REST, server status pushes via stream); SSE avoids WebSocket framing, reconnect boilerplate, and extra dependencies.
+  - **Built-in Slack/Discord/Telegram notifier inside `workflow-node`.** Duplicates `infra-node`'s bot responsibilities and adds third-party webhook credentials to `workflow-node`.
+- **Consequence:**
+  - **OD-25, OD-28, and OD-50 amended:** the rule *"No webhook, no GitHub App, no public endpoint without a login"* is replaced by *"Only `/api/webhooks/github` is unauthenticated by session cookie, and it requires valid HMAC-SHA256 verification before any processing."*
+  - Caddy requires no new port; `/api/webhooks/github` is served through the existing HTTPS reverse proxy (`workflow.sanca.site`), and `docs/deploy.md` gains GitHub App + webhook setup steps.
+  - The GitHub App must **never** be granted branch-protection bypass or PR auto-approve permissions.
+
+---
+
+### OD-55 — `infra-node` Daily-Driver QoL: Visual Dry-Run, Targeted/Retry Runs, Bastion Reachability & Scoped CI/CD API Tokens · accepted as a plan · 2026-12-13 · asked for by the owner · roadmap `infra-node/docs/roadmap.md` (Stages 17–18) · follows OD-51 and OD-54
+- **What:**
+  - **Stage 17 — Visual Dry-Run, Targeted Execution & Persisted Run Permalinks (Migration `#43`):**
+    - Persist execution outputs in a dedicated `runs` table (`id`, `kind`, `target`, `user_id`, `username`, `status`, `dry_run`, `tags`, `failed_hosts_json`, `log_text`, `started_at`, `finished_at`) with shareable URLs (`#/runs/<id>`), while keeping `history` as the lightweight audit trail.
+    - **Ansible Visual Dry-Run**: 1-click **Dry Run (`--check --diff`)** button with a lightweight Vanilla JS diff renderer highlighting `+`/`-` unified diff output already produced by Ansible (no backend diff library required for dry-run).
+    - **Terraform Plan Highlighter**: Upgrade plan summary UI (`internal/tf/plan.go` + frontend) to visually separate `Add`, `Change`, **`Replace` (prominent red warning)**, and `Destroy` before Apply.
+    - **Targeted Runs & Retry Failed**: Support dynamic tag/environment targeting (`--limit`), Ansible `--tags` filter, log line filtering (`All` / `Changed` / `Failed`) + Copy Error, and 1-click **"Retry Failed Hosts"** reading `failed_hosts_json` from partially failed runs.
+  - **Stage 18 — Operator Ergonomics, Bastion SSH Reachability & Scoped API Tokens (Migration `#43`):**
+    - **Command Palette (`Ctrl+K`)**: Keyboard-first quick switcher in Vanilla JS to jump to any host, group, stack, playbook, or action.
+    - **Host Operational Context**: Enrich probe output with `uptime`, `reboot_required` flag (`/var/run/reboot-required`), and lightweight disk/RAM usage; add editable **Notes / Runbook URL** on hosts and groups (Migration `#40`).
+    - **SSH Bastion / `ProxyJump` Reachability**: Support optional `jump_host`, `jump_user`, and `jump_port` per host in `internal/remote` (Go `ssh.Dial` over tunnel) and `internal/ansible/generate.go` (`ansible_ssh_common_args='-o ProxyJump=...'`), plus a 1-click **"Copy SSH Command"** button in the Host Details toolbar.
+    - **Scoped API Tokens (`api_tokens` table, Migration `#43`)**: Admin-issued `Bearer` tokens (256-bit random, stored as SHA-256 hash, explicit expiration, never shown twice) restricted to narrow scopes (`read:inventory`, `trigger:git_sync`, `trigger:playbook`) so private GitHub Actions CI/CD can integrate cleanly with `infra-node`.
+- **Why:**
+  - Daily DevOps usability lives or dies on fast feedback loops: seeing exact diffs before applying, retrying only the 2 failed hosts out of 50, jumping via `Ctrl+K`, and linking a failed run directly in an incident thread.
+  - Private-subnet servers (Proxmox internal VLANs, AWS private subnets) require Bastion/`ProxyJump` support so hosts do not need to expose port 22 to the public internet.
+  - Scoped API tokens close the loop with the private GitHub Actions CI/CD pipeline without exposing admin session cookies or TOTP bypasses.
+- **Rejected:**
+  - Building an embedded Web Terminal inside `infra-node` (intentionally remains in `headnode`; **"Copy SSH Command"** + `Open in headnode ↗` cover terminal access cleanly).
+  - Unscoped / permanent admin API keys.
+- **Consequence:**
+  - `docs/roadmap.md` adds **Stages 17–18** under `OD-55`.
+  - All 6 new stages (Stages 13–18) remain fully compatible with the single-VPS, zero-build, 6-module-family Go architecture (`CGO_ENABLED=0`).
+
+---
+
+### OD-54 — `infra-node` Senior-Grade Ansible Workflow: Task Builder v2, Raw YAML First-Class Editor & Guardrail Refinement · accepted as a plan · 2026-12-13 · asked for by the owner · roadmap `infra-node/docs/roadmap.md` (Stage 16) · follows OD-44 and OD-53
+- **What:**
+  - **Task Builder v2 (`internal/ansible/builder.go`, `web/static/builder.js`, backward-compatible with `BuilderVersion = 1`):**
+    - Upgrade `copy_file`: add optional `validate` command (e.g., `nginx -t -c %s`, `sshd -t -f %s`), `backup: true` toggle, and handler action selector (`reloaded` vs `restarted`, plus `daemon_reload: true`).
+    - Add play-level controls: `serial` (e.g., `1`, `25%`), `max_fail_percentage`, and `gather_facts` (bool).
+    - Add collapsible per-task **Advanced** controls across all task types: `tags` (list), `when` (conditional expression), `become_user` (optional non-root user override), and `ignore_errors` (bool).
+    - Expand `TaskCatalog` from 7 to **11 curated tasks** by adding:
+      1. `http_healthcheck` (`ansible.builtin.uri` with `status_code`, `retries`, `delay`, `until` — post-deploy verification for `docker_compose` and `systemd_service`).
+      2. `file_path` (`ansible.builtin.file` — directory, symlink, absent, owner/group/mode).
+      3. `line_in_file` (`ansible.builtin.lineinfile` — safe single-line config edits with `regexp` and `line`).
+      4. `download_file` (`ansible.builtin.get_url` — binary/artifact download with `checksum` support).
+  - **First-Class Raw YAML Editor (`web/static/builder.js`, `app.js`):**
+    - Add debounced live AST guardrail + YAML syntax feedback inside the Raw YAML editor (matching Task Builder's preview UX).
+    - Add **"Insert Task Snippet"** toolbar action to emit clean YAML blocks from `TaskCatalog` directly at cursor position.
+  - **Workspace-Scoped Guardrail Refinement (`internal/ansible/playbook_check.go`):**
+    - Retain all control-plane protections (`local_action`, `connection: local`, `delegate_to: localhost`, `lookup`/`query`/`q`, transport variable overrides, `add_host`).
+    - For Git-synced playbooks (Stage 15), allow relative `include_vars` and `ansible.builtin.template` referencing files strictly inside the synced repository directory (rejecting absolute paths `/...`, `..` traversal, and symlinks resolving outside the workspace).
+- **Why:**
+  - Reviewing `builder.go` showed that overwriting production configs without `validate` and forcing `state: restarted` instead of `reloaded` makes the builder unsafe for live services.
+  - Without `tags`, `when`, `serial`, and `http_healthcheck`, senior engineers are forced out of the builder into raw YAML even for routine rollouts.
+  - Blocking `include_vars` and `.j2` templates unconditionally breaks standard Ansible repository layouts once Inbound Git Sync is enabled.
+- **Rejected:**
+  - Replacing the Task Builder with a full drag-and-drop node graph editor.
+  - Relaxing control-plane restrictions (`local_action`, `lookup`, `delegate_to: localhost`).
+  - Adding Ansible Galaxy auto-download in this wave (kept in *After the MVP*; custom roles can be committed directly inside the private GitOps repo).
+- **Consequence:**
+  - `docs/roadmap.md` adds **Stage 16** under `OD-54`.
+  - Existing `builder_json` (`version: 1`) records load seamlessly in v2 with safe defaults (`restarted` preserved for existing specs, `reloaded` recommended for new ones).
+
+---
+
+### OD-53 — `infra-node` Cloudflare R2 Remote State, Native Encrypted Off-Site Backup (`service/s3`, `filippo.io/age`) & Hybrid GitOps · accepted as a plan · 2026-12-13 · asked for by the owner · roadmap `infra-node/docs/roadmap.md` (Stage 15) · follows OD-49 and OD-52
+- **What:**
+  - **Approved Dependencies (added to `go.mod`, bringing direct module families to 6):**
+    1. **`github.com/aws/aws-sdk-go-v2/service/s3`** (modular sub-package inside the already-approved `aws-sdk-go-v2` family): handles native Cloudflare R2 connection testing (`HeadBucket`) and direct encrypted backup uploads/downloads (`PutObject`/`GetObject`/`ListObjectsV2`) without requiring `rclone` or `awscli` on the VPS.
+    2. **`filippo.io/age`** (pure Go, `CGO_ENABLED=0`-safe): provides native authenticated encryption for `infra-node backup` archives (SQLite snapshot + `keys/` + `secrets/`) before uploading off-site to Cloudflare R2, using an age recipient public key or passphrase stored offline by the operator.
+  - **Cloudflare R2 Terraform Remote State (`backend "s3"`, Migration `#42`):**
+    - Add `state_backend_config` table (single-row config for Cloudflare R2 / S3-compatible endpoint, bucket, region `auto`, key prefix, and `use_lockfile = true` for Terraform 1.10+ native S3 locking without DynamoDB).
+    - Store R2 access keys write-only in `<data>/secrets/r2-backend.json` (`0600`) and pass them via an ephemeral `0600` `-backend-config` file generated per run and deleted on exit—preventing any collision with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` used by AWS EC2 targets.
+    - Generate per-workspace `backend.tf` (distinct state key per Proxmox target, Cloudflare target, AWS target, and Custom Stack) and provide a guided migration helper (`terraform init -migrate-state`) from local state to R2, plus a native **Test R2 Connection** check via `service/s3` (`HeadBucket`).
+  - **Single-VPS Off-Site Disaster Recovery (`cmd/infra-node`):**
+    - Add `infra-node backup` CLI subcommand (and optional scheduled backup runner) producing a consistent SQLite snapshot via `VACUUM INTO` bundled with `keys/` and `secrets/`, encrypted natively with `filippo.io/age`, and uploaded directly to Cloudflare R2 via `service/s3`.
+    - Add `infra-node restore` helper (or documented recovery steps in `docs/deploy.md`) plus optional Litestream configuration for continuous WAL replication to R2 so the single VPS can be rebuilt from scratch in minutes.
+  - **Hybrid GitOps with Private GitHub Repository (Migration `#42`):**
+    - Use the host's system `git` binary via `internal/run` (matching how `terraform` and `ansible-playbook` are invoked — zero `go-git` dependency) authenticated with a dedicated SSH Deploy Key stored at `<data>/secrets/git_deploy_key` (`0600`, `StrictHostKeyChecking=accept-new` against pinned `known_hosts`).
+    - **Outbound (Audit Mirror + CI Trigger):** `git_sync_config` enables automatic `git commit && git push` of generated `ansible/` and `terraform/` files (strictly redacted / `ansible-vault` ciphertext only, never plaintext `.tfvars` or `secrets/`) on configuration changes or successful applies, giving full `git diff`/`git blame` history and triggering private GitHub Actions CI (`ansible-lint`, `tflint`, `trivy config`).
+    - **Inbound (Code-First Pull):** `git_sources` allows Custom Terraform Stacks and Custom Playbooks to be synced (`git pull`, pinned to branch, tag, or commit SHA) directly from the private GitHub repo, avoiding large YAML/HCL edits in web textareas.
+- **Why:**
+  - Storing Terraform state and SQLite exclusively on one VPS disk creates an unacceptable single point of failure; Cloudflare R2 provides an S3-compatible backend with native Terraform lockfiles.
+  - Adding `aws-sdk-go-v2/service/s3` and `filippo.io/age` keeps backup encryption and R2 verification completely self-contained inside the single Go binary—eliminating external host dependencies like `rclone`, `awscli`, or `gpg`.
+  - Hybrid GitOps avoids brittle two-way Git↔SQLite merge conflicts while giving engineers full IDE/Git workflow for complex playbooks and Terraform stacks plus an automated Git audit trail for UI changes.
+- **Rejected:**
+  - Two-way bidirectional Git↔SQLite merge for `hosts`/`groups`/`vars`.
+  - Adding `go-git` or `cloudflare-go` to `go.mod`.
+  - Requiring external `rclone` or `gpg` binaries on the VPS for core backup encryption and R2 upload.
+  - Running a dedicated HashiCorp Consul/PostgreSQL cluster for Terraform state locking on a single VPS.
+- **Consequence:**
+  - `docs/roadmap.md` adds **Stage 15** under `OD-53`, records `aws-sdk-go-v2/service/s3` and `filippo.io/age` in its approved Dependencies section (6 direct module families total, `CGO_ENABLED=0` preserved), and promotes *GitOps workflow* out of *After the MVP*.
+  - `start.sh tools` verifies `git` and `terraform >= 1.10` alongside `ansible` and `openssh-client`.
+
+---
+
+### OD-52 — `infra-node` Outbound Telegram Alerting & Drift Snooze · accepted as a plan · 2026-12-13 · asked for by the owner · roadmap `infra-node/docs/roadmap.md` (Stage 14) · amends OD-23 · follows OD-51
+- **What:**
+  - **Amends OD-23 (Domain-Separated Alerting):**
+    - `headnode` remains the notification source for runtime/agent telemetry (host CPU/disk/memory/tunnel/systemd health).
+    - `infra-node` adds native Telegram alerting specifically for **IaC control-plane events**: Terraform drift detected/resolved, Ansible drift detected/resolved, scheduled/manual run or rolling patch failures, and SSH reachability down/recovered.
+  - **Headnode-Parity Telegram Architecture (`internal/web/telegram.go`, `telegram_api.go`):**
+    - Use **stdlib `net/http` outbound-only** with Telegram Bot API long polling (`getUpdates`, 30-second timeout) — zero public webhook endpoints, zero new Go dependencies.
+    - Require a **dedicated Telegram bot token** separate from `headnode` (mandatory because Telegram rejects concurrent `getUpdates` pollers on the same token with `409 Conflict`).
+    - Store the bot token outside SQLite in `<data>/secrets/telegram-token` (`0600`), redact token URLs in all errors/logs, and register it in `streamSecrets()`.
+    - Implement an internal buffered message queue (`chan telegramMessage`, capacity `256`, plain text, `disable_web_page_preview: true`, max `4000` chars) with optional deep-links to `<public_url>/#/runs/<id>` or `<public_url>/#/hosts/<id>`.
+    - Per-user linking via `/start <code>` in private chat only: one-time 10-minute hashed codes in `telegram_codes` and linked chats in `telegram_links` (Migration `#41`).
+    - Real-time RBAC filtering before dispatch: only notify active (`disabled = 0`), linked users whose role/group scope permits viewing the affected host, group, or stack.
+  - **Drift Snooze (`drift_snoozes`, Migration `#41`):**
+    - Allow operators to acknowledge/snooze a specific drift item for a bounded duration (e.g., 24h / 7d) with a mandatory written reason so known intentional deviations do not cause Telegram alert fatigue.
+- **Why:**
+  - Periodic 15-minute Terraform drift checks and 1-minute SSH checks lose most of their operational value if an engineer must manually open the web UI to discover failures.
+  - Reusing the exact battle-tested pattern from `Sancaaa/headnode` (`server/telegram.go` and `server/telegram_api.go`) keeps operational familiarity high, requires zero new Go packages, and works behind NAT/firewalls without exposing any webhook route.
+- **Rejected:**
+  - Sharing the same Telegram bot token between `headnode` and `infra-node` (causes `409 Conflict` on `getUpdates`).
+  - Building Slack, Discord, PagerDuty, or SMTP email channels in this wave (owner explicitly scoped alerting to Telegram only).
+  - Forwarding `infra-node` alerts through `headnode` via an internal RPC bridge (tight coupling and single-point dependency between two independent dashboards).
+- **Consequence:**
+  - `OD-23` is amended: `infra-node` owns IaC/drift/run notifications via its own Telegram bot; `headnode` continues owning runtime host telemetry alerts.
+  - `docs/roadmap.md` adds **Stage 14** under `OD-52` and updates *After the MVP* accordingly.
+
+---
+
+### OD-51 — `infra-node` Single-VPS Resilience, Per-Host Concurrency, Scoped RBAC & Typed Production Guardrails · accepted as a plan · 2026-12-13 · asked for by the owner · roadmap `infra-node/docs/roadmap.md` (Stage 13) · follows OD-49
+- **What:**
+  - **Per-Host / Target-Set Locking (Replaces Global `ansibleMu`):**
+    - Replace the single global `ansibleMu` mutex in `internal/web/server.go` with a target-set lock manager that locks only the set of `host_id`s targeted by an active run, paired with a bounded worker semaphore (default cap `3` concurrent runs, configurable) so runs on disjoint hosts execute in parallel without exhausting RAM/CPU on a single VPS.
+    - Expose active/queued runs in the UI header and API so operators can see what is running at a glance.
+  - **Environment Tagging & Group-Scoped RBAC (Migration `#40`):**
+    - Add `environment` (`'dev' | 'staging' | 'prod'`, default `'prod'`) to `hosts`, `groups`, and `tf_stacks`.
+    - Add `user_group_roles` table (`user_id`, `group_id`, `role IN ('viewer', 'operator')`) and extend `internal/web/permissions.go` so non-admin `operator` accounts can be restricted to specific groups/environments (matching `headnode`'s group-scoped authorization model) while `admin` retains global scope.
+  - **Typed Confirmation Guardrails for High-Risk Actions:**
+    - Require explicit typed confirmation (typing the exact target/stack/group name) before executing any mutating run against `environment = 'prod'` or any Terraform `apply` whose parsed plan (`internal/tf/plan.go`) contains `destroy > 0` or `replace > 0`.
+  - **Frontend & Identity Scope Freeze for This Wave:**
+    - Keep `web/static/` on zero-build Vanilla JS/CSS embedded via `//go:embed` (optionally organizing new UI modules with native browser ES modules if needed, strictly maintaining CSP `default-src 'self'` and zero `innerHTML`).
+    - Defer SSO/OIDC to *After the MVP* and keep local bcrypt + mandatory TOTP (OD-22) as the sole authentication mechanism.
+- **Why:**
+  - The control-plane runs on a **single VPS** with no second machine available; concurrency must be maximized safely within one host rather than via multi-replica HA.
+  - A global `ansibleMu` blocks urgent hotfixes whenever a rolling patch is running on an unrelated host group.
+  - Global `operator` permissions carry too large a blast radius once `dev`, `staging`, and `prod` live in the same dashboard.
+  - For a 1–2 operator setup, typed confirmation prevents accidental clicks on `prod` or destructive Terraform plans without introducing the operational friction of a mandatory second approver.
+  - Migrating the frontend to Svelte/Vite during a heavy backend wave would break the zero-build single-binary deployment (`start.sh`), increase npm supply-chain surface, and introduce high rewrite risk for AI-agent execution.
+- **Rejected:**
+  - Mandatory Two-Person Approval (*Four-Eyes*) workflow (too heavy for 1–2 operators; deferred to *After the MVP*).
+  - Migrating `web/static/` to Svelte/Vite in this development cycle.
+  - Adding SSO/OIDC before core operational and QoL gaps are closed.
+  - Multi-node active-active HA control-plane (blocked by single-VPS constraint).
+- **Consequence:**
+  - `docs/roadmap.md` adds **Stage 13** under `OD-51`.
+  - Migration `#40` extends `hosts`, `groups`, and `tf_stacks` and introduces `user_group_roles`.
+  - Zero new Go or Node dependencies are introduced in Stage 13.
 
 ---
 
@@ -846,6 +1108,7 @@ Format of an entry: what, why, rejected, consequence. The newest entry is at the
   - An organisation added later must allow fine-grained tokens in its settings, and may have to approve the token.
   - Workflows in private repositories use the account's free Actions minutes and storage; the nightly rescan (FN5) is the main recurring use.
   - **Amended by OD-50 (2026-12-11):** the tool is renamed `workflow-node` and moves to `workflow.sanca.site` (every name in the hosting bullet above changes, port `8100` stays); the dependency list grows (`actionlint`, `go.yaml.in/yaml/v4`, and for the canvas page only, npm development dependencies); the token gains write permissions (Contents, Workflows, Secrets, Variables); FN6's *"nothing in the tool can read or set a value"* ends with FN10.
+  - **Amended by OD-56 (2026-12-13):** the token can be replaced by a GitHub App (`auth_type = github_app`, 1-hour installation tokens), with the PAT kept as a fallback, and the "no webhook, no GitHub App" rule is replaced by HMAC-verified webhooks. **Amended by OD-57 (2026-12-13):** `can()` is extended with `canApp(user, appID, envScope, action)`; SSO/OIDC stays deferred.
 
 ### OD-27 — Backups run on each host with a ready-made tool, are installed by `infra-node`, are watched by headnode, and are stored away from the machine; there is no backup app · accepted as a plan · 2026-12-03 · asked for by the owner · storage target and key rules decided the same day
 - **What:**
@@ -929,6 +1192,7 @@ Format of an entry: what, why, rejected, consequence. The newest entry is at the
   - Exposing it on a public address.
 - **Consequence:** nothing is built or installed. OD-25's rejected list points here for a self-hosted secret store.
   - **Amended by OD-50 (2026-12-11):** the line *"`factory-node` holds no secret values either"* is replaced: `workflow-node` keeps an encrypted vault of the values it pushes to GitHub. This direction (a ready-made secret manager, later) is not withdrawn.
+  - **Amended by OD-58 (2026-12-13):** the direction is taken. OpenBao (KV v2, a ready-made service, not built here) becomes the store, and `workflow-node` bridges it one way to GitHub; OD-50's built-in vault is dropped and the tool holds no secret values at rest again.
 
 ### OD-25 — `factory-node`: one panel to run and watch GitHub Actions across the owner's repositories, while GitHub stays the engine and the store · accepted as a plan · 2026-12-03 · asked for by the owner · name chosen by the owner · pairs with headnode's D-83
 - **What:** a new tool in `otherDashboard/`, named **`factory-node`** by the owner (it turns code into releases, and keeps the `-node` names of OD-24), for the owner's apps (private GitHub repositories). It is a **control panel and a view**: GitHub Actions does every build, test, scan, signing and deploy, and GitHub keeps the code, the runs, the logs and the release files. The tool only starts workflows and shows their results in one place. It is built in three stages, each one usable on its own:
@@ -984,6 +1248,7 @@ Format of an entry: what, why, rejected, consequence. The newest entry is at the
   - Images pushed to GHCR carry the `org.opencontainers.image.revision` and `version` labels, which headnode's Deployments (D-83) reads to show what runs where.
   - Some of GitHub's own security features (code scanning, part of secret scanning, artifact attestations) need a paid plan for private repositories. Stage 3's free CLIs do not depend on them.
   - **Amended by OD-50 (2026-12-11):** the tool is renamed `workflow-node`, and the rules *"the tool holds no secret values"* and *"storing or setting secrets from the tool"* (rejected above) no longer hold: an encrypted vault pushes secrets and variables one way to GitHub, and workflow files are edited from a canvas. The signing-key concern above is kept as a refused-by-default rule for protected names. The rest of this entry (GitHub as the engine, no webhook, no logs copied, no notifications) stands.
+  - **Amended by OD-56 (2026-12-13):** a GitHub App becomes the primary integration and `POST /api/webhooks/github` is the one endpoint without a session (HMAC-verified). **Amended by OD-61 (2026-12-13):** cancelling and re-running runs, and an on-demand bounded failed-log view, are part of FN15; archiving logs stays out of scope.
 
 ### OD-24 — The tools are renamed: infra manager becomes `infra-node`, k3s manager becomes `orchestra-node` · accepted · 2026-12-03 · asked for by the owner · names used since OD-22 and OD-23; the rename itself is done later by each tool's own work
 - **What:**
